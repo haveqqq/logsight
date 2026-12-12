@@ -53,7 +53,7 @@ cargo build --release
 ./target/release/logsight                # macOS / Linux
 ```
 
-산출물: `target/release/logsight.exe`(약 24 MB, 그중 약 16 MB가 내장 폰트).
+산출물: `target/release/logsight.exe`(약 24 MB, 그중 약 15.1 MB가 내장 폰트).
 Rust 1.95+ (edition 2021) 필요. Windows가 주 대상이며 RSS 조회 외에 Windows 전용 로직은 없습니다.
 
 ## 실행
@@ -170,7 +170,26 @@ tail 추적은 `notify`. 변경 시 재매핑하고 이전 오프셋부터 인�
 
 ### 폰트(`src/fonts.rs`, `assets/fonts/`)
 
-Noto Sans Mono CJK SC Regular(OFL 1.1)를 `include_bytes!`로 포함하고 고정폭/비례 패밀리 모두의 첫 글꼴로 등록합니다. egui 내장 폰트는 폴백으로 뒤에 둡니다. 모두 고정폭이라 중국어·일본어·한국어·키릴·라틴이 섞여도 열이 맞습니다. 비용은 실행 파일 약 15.6 MB.
+시작할 때 두 가지 얼굴을 정합니다.
+
+- **로그 텍스트** — Noto Sans Mono CJK SC **Medium**(OFL 1.1, `assets/fonts/LICENSE`)을
+  `include_bytes!`로 포함해 고정폭 패밀리 맨 앞에 등록합니다. 반각 라틴/키릴 전진폭은 전각 CJK의
+  정확히 절반이라 스크립트가 섞여도 열이 맞습니다. 업스트림이 이 패밀리를 Regular와 Bold로만
+  배포하므로, 내장 파일은 가변 폰트의 `wght=500` 인스턴스입니다(Regular보다 한 단계 두꺼울 뿐
+  글리프와 메트릭은 동일).
+- **UI 텍스트** — 시스템의 비례 CJK 산세리프. Windows는 Microsoft YaHei
+  (`C:\Windows\Fonts\msyh.ttc`, face 0) → `msyhl.ttc` → `simhei.ttf`, macOS는 PingFang →
+  STHeiti, Linux는 `/usr/share/fonts/...` 아래 `NotoSansCJK-Regular.ttc`를 시도합니다. 컬렉션
+  인덱스와 함께 읽으므로 `.ttc`도 동작합니다. **시스템 폰트를 설치하거나 번들하지 않습니다**:
+  후보 경로를 모두 읽을 수 없으면 내장 고정폭 폰트로 폴백해 그대로 그립니다.
+- 두 패밀리 모두 egui 내장 폰트를 폴백으로 뒤에 둡니다.
+
+글자 크기는 egui 기본값보다 1포인트 큽니다(본문 13 → 14, 작은 글씨 9 → 10, 제목 18 → 19).
+로그 행은 14 pt이고, 행 높이는 상수가 아니라 폰트 메트릭에서 나옵니다.
+
+비용: 내장 폰트는 실행 파일의 약 15.1 MB(더 두꺼워져도 크기는 같습니다). 시스템 UI 폰트는
+바이너리를 늘리지 않으며, 대신 시스템에 CJK 산세리프가 없는 컴퓨터에서는 UI가 고정폭으로
+표시됩니다.
 
 ## 성능
 
@@ -184,7 +203,7 @@ Noto Sans Mono CJK SC Regular(OFL 1.1)를 `include_bytes!`로 포함하고 고�
 | 1 GB 정규식 검색 | 진행률 + 취소 | **0.28 s**(1,392,360건) | 통과 |
 | 최대 메모리 | < 400 MB | **프라이빗 커밋 49 MB**(워킹셋은 mmap 포함) | 비고 |
 | 10,000행 스크롤 | 눈에 띄는 끊김 없음 | p50 **6.98 ms**, p95 **7.3 ms**, 최대 **13.9 ms** | 통과 |
-| release 실행 파일 | ≤ 30 MB | **24.1 MB**(16.0 MB가 폰트) | 통과 |
+| release 실행 파일 | ≤ 30 MB | **23.6 MB**(24,758,784바이트, 15.1 MB가 폰트) | 통과 |
 
 메모리 비고: 워킹셋은 mmap 페이지를 포함하므로 1 GB 파일에서 약 1,063 MB로 보이지만 회수 가능한 페이지 캐시입니다. "< 400 MB"에 해당하는 값은 프라이빗 커밋 **약 50 MB**입니다.
 
@@ -214,7 +233,7 @@ rm D:/tmp/logsight-bench.log
   한 행의 32 KiB를 넘는 부분은 레이아웃하지 않고 `+N bytes` 안내로 대체합니다. 상세 패널은 이 제한을 받지 않습니다.
 - minimap, 편집, 자동 줄바꿈 없음.
 - tail 추적은 검색을 자동 재실행하지 않음(결과 오래됨 표시).
-- `bold`는 밝은 색으로 표현(내장 폰트에 굵은 자형 없음).
+- `bold`는 밝은 색으로 표현(내장 폰트는 Medium뿐이고 굵은 자형은 없음).
 - 레벨 판정은 행 앞 160바이트만.
 - 인코딩 판별은 휴리스틱. GBK가 우연히 유효한 UTF-8이면 UTF-8로 표시됩니다.
 - UTF-16/GBK/Big5/Shift_JIS에서 검색은 원시 바이트, 강조는 디코딩된 UTF-8. CJK 일치가 행 단위로 보고되어도 정확한 바이트 위치에 강조되지 않을 수 있습니다.

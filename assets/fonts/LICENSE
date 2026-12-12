@@ -1,5 +1,5 @@
-Noto Sans Mono CJK SC Regular
-File: assets/fonts/NotoSansMonoCJKsc-Regular.otf
+Noto Sans Mono CJK SC Medium
+File: assets/fonts/NotoSansMonoCJKsc-Medium.otf
 
 Copyright 2014-2021 Adobe (http://www.adobe.com/), with Reserved Font Name
 'Source'. Noto is a trademark of Google Inc.
@@ -8,8 +8,15 @@ This Font Software is licensed under the SIL Open Font License, Version 1.1.
 The full license text follows; it is also available with a FAQ at:
 https://openfontlicense.org
 
+Source: https://github.com/notofonts/noto-cjk — the upstream release ships this
+family as Regular and Bold only, so the shipped file is the `wght=500` instance
+of `Sans/Variable/OTF/Mono/NotoSansMonoCJKsc-VF.otf`, produced with
+`fontTools.varLib.instancer` (`wght=500`, names updated). No outlines, glyphs or
+metrics were otherwise changed: it is the same font at Medium weight, and the
+full-width CJK advance stays exactly twice the half-width Latin advance.
+
 The font is embedded unmodified in the LogSight executable and is not sold
-separately. Source: https://github.com/notofonts/noto-cjk
+separately.
 
 SIL OPEN FONT LICENSE Version 1.1 - 26 February 2007
 -----------------------------------------------------------

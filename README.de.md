@@ -53,7 +53,7 @@ cargo build --release
 ./target/release/logsight                # macOS / Linux
 ```
 
-Artefakt: `target/release/logsight.exe` (ca. 24 MB, davon ca. 16 MB eingebettete CJK-Schrift).
+Artefakt: `target/release/logsight.exe` (ca. 24 MB, davon ca. 15,1 MB eingebettete CJK-Schrift).
 Benötigt Rust 1.95+ (Edition 2021). Windows ist das Hauptziel; außer der RSS-Abfrage gibt es keine Windows-spezifische Logik.
 
 ## Starten
@@ -171,7 +171,31 @@ Tail-Folgen nutzt `notify`; bei Änderung wird neu gemappt und ab dem letzten Of
 
 ### Schriften (`src/fonts.rs`, `assets/fonts/`)
 
-Noto Sans Mono CJK SC Regular (OFL 1.1) wird per `include_bytes!` eingebettet und als erste Schrift für Monospace und Proportional registriert; egui-Schriften bleiben als Fallback. Eine Monospace-Schrift für alles hält Spalten bei gemischten Schriftsystemen ausgerichtet. Kosten: ca. 15,6 MB der EXE.
+Zwei Schriften, beide beim Start bestimmt:
+
+- **Logtext** — Noto Sans Mono CJK SC **Medium** (OFL 1.1, `assets/fonts/LICENSE`), per
+  `include_bytes!` eingebettet und als erste Schrift der Monospace-Familie registriert. Die
+  Vorschubbreite eines halbbreiten Zeichens ist exakt halb so groß wie die eines vollbreiten
+  CJK-Zeichens, Spalten bleiben also auch bei gemischten Schriftsystemen ausgerichtet. Upstream
+  liefert diese Familie nur als Regular und Bold, deshalb ist die beiliegende Datei die
+  `wght=500`-Instanz der Variablenschrift: eine Stufe kräftiger als Regular, gleiche Outlines und
+  Metriken.
+- **UI-Text** — die proportionale CJK-Sans des Systems. Windows versucht Microsoft YaHei
+  (`C:\Windows\Fonts\msyh.ttc`, Face 0), dann `msyhl.ttc`, dann `simhei.ttf`; macOS PingFang, dann
+  STHeiti; Linux `NotoSansCJK-Regular.ttc` unter `/usr/share/fonts/...`. Gelesen wird beim Start
+  inklusive Sammlungsindex, `.ttc` funktioniert also. **Es wird keine Systemschrift installiert und
+  keine mitgeliefert**: ist keiner der Pfade lesbar, fällt die UI auf die eingebettete
+  Monospace-Schrift zurück und rendert weiter. Der Code prüft nur Pfade und schreibt nie.
+- Hinter beiden Familien bleiben egui-Schriften als Fallback (Symbole, Emoji, alles, was die
+  beiden Schriften nicht abdecken).
+
+Die Schrift ist einen Punkt größer als egui-Standard (Fließtext 13 → 14, klein 9 → 10, Überschrift
+18 → 19); Logzeilen nutzen 14 pt, ihre Höhe kommt aus den Metriken der Schrift und nie aus einer
+Konstante.
+
+Kosten: die eingebettete Schrift sind ca. 15,1 MB der EXE — der kräftigere Schnitt ändert das
+nicht. Die Systemschrift kostet kein Byte im Binary; der Preis ist eine Monospace-UI auf Rechnern
+ohne System-CJK-Sans.
 
 ## Leistung
 
@@ -185,7 +209,7 @@ Entwicklungsrechner: **i7-13700, 64 GB RAM, Windows, NVMe**. Datei: 1.073.741.82
 | Regexsuche 1 GB | Fortschritt + abbrechbar | **0,28 s** (1.392.360 Treffer) | bestanden |
 | Spitzenspeicher | < 400 MB | **49 MB privater Commit** (Working Set enthält mmap) | siehe Hinweis |
 | 10.000 Zeilen scrollen | kein sichtbares Stocken | p50 **6,98 ms**, p95 **7,3 ms**, max. **13,9 ms** | bestanden |
-| Release-Programm | ≤ 30 MB | **24,1 MB** (davon 16,0 MB Schrift) | bestanden |
+| Release-Programm | ≤ 30 MB | **23,6 MB** (24 758 784 Bytes, davon 15,1 MB Schrift) | bestanden |
 
 Speicherhinweis: Das Working Set enthält alle berührten mmap-Seiten, daher zeigt eine 1-GB-Datei ca. 1.063 MB „RSS“ — das ist rückgewinnbarer Page-Cache. Der Wert für „< 400 MB“ ist der private Commit: **ca. 50 MB**.
 
@@ -216,7 +240,7 @@ ungültige Bytes → `U+FFFD`), längste Zeile sowie Breitenschätzung und Offse
   nicht betroffen.
 - Kein Minimap, kein Bearbeiten, kein Zeilenumbruch.
 - Tail-Folgen wiederholt keine aktive Suche (Ergebnis wird als veraltet markiert).
-- `bold` wird als hellere Farbe dargestellt (eingebettete Schrift hat keinen fetten Schnitt).
+- `bold` wird als hellere Farbe dargestellt (die eingebettete Schrift liegt nur in Medium bei, kein fetter Schnitt).
 - Level-Erkennung nur in den ersten 160 Bytes einer Zeile.
 - Kodierungserkennung ist heuristisch; eine GBK-Datei mit zufällig gültigem UTF-8 wird als UTF-8 angezeigt.
 - Bei UTF-16/GBK/Big5/Shift_JIS sucht die Suche in Rohbytes, die Hervorhebung nutzt dekodiertes UTF-8; CJK-Treffer können zeilenweise gemeldet, aber nicht an der exakten Byteposition markiert werden.
