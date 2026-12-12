@@ -56,7 +56,7 @@ cargo build --release
 ./target/release/logsight                # macOS / Linux
 ```
 
-Artifact: `target/release/logsight.exe` (~24 MB, of which ~16 MB is the embedded CJK font).
+Artifact: `target/release/logsight.exe` (~24 MB, of which ~15.1 MB is the embedded CJK font).
 Requires Rust 1.95+ (edition 2021). Windows is the primary target; the code has no
 Windows-only logic except the RSS probe, which has a Linux fallback and degrades to "n/a"
 elsewhere.
@@ -224,15 +224,30 @@ directory next to the exe is loaded on top, which is how a translation ships wit
 
 ### Fonts (`src/fonts.rs`, `assets/fonts/`)
 
-Noto Sans Mono CJK SC Regular (OFL 1.1, `assets/fonts/LICENSE`) is embedded with
-`include_bytes!` and registered as the **primary face of both** the monospace and the
-proportional family, with egui's built-in fonts left behind it as fallbacks. One monospaced
-face for everything means Chinese/Japanese/Korean, Cyrillic and Latin log text all keep the
-same cell grid, so columns still line up when a file mixes scripts.
+Two faces, both resolved at startup:
 
-Cost: the font is ~15.6 MB of the executable. The alternative — a separate UI sans face — would
-have added another ~16 MB for no gain in log alignment, so it is not shipped (see the size note
-below).
+- **Log text** — Noto Sans Mono CJK SC **Medium** (OFL 1.1, `assets/fonts/LICENSE`), embedded with
+  `include_bytes!` and registered first in the monospace family. A half-width Latin/Cyrillic
+  advance is exactly half the full-width CJK advance, so columns still line up when a line mixes
+  scripts. Upstream ships this family as Regular and Bold only, so the bundled file is the
+  `wght=500` instance of the variable font: one step heavier than Regular, same outlines and
+  metrics.
+- **UI text** — the platform's proportional CJK sans. Windows tries Microsoft YaHei
+  (`C:\Windows\Fonts\msyh.ttc`, face 0), then `msyhl.ttc`, then `simhei.ttf`; macOS tries PingFang,
+  then STHeiti; Linux tries `NotoSansCJK-Regular.ttc` under `/usr/share/fonts/...`. The file is read
+  at startup together with its collection index, so TTCs work. **No system font is installed or
+  bundled**: when none of the candidate paths can be read the UI falls back to the embedded
+  monospace face and still renders. The code only probes paths, it never writes a font.
+- Both families keep egui's built-in fonts behind them as fallbacks (symbols, emoji, anything the
+  two faces above do not cover).
+
+Text is one point larger than egui's defaults (body 13 → 14, small 9 → 10, heading 18 → 19); log
+rows use 14 pt and their height comes from the face's metrics, never from a constant, so virtual
+scrolling stays exact.
+
+Cost: the embedded font is ~15.1 MB of the executable — the heavier weight does not change that.
+The system UI font adds nothing to the binary; the trade-off is that a machine without a system CJK
+sans gets a monospaced UI (see the size note below).
 
 ## Performance
 
@@ -248,12 +263,12 @@ File: `scripts/gen_log.py --size 1GB` → 1,073,741,824 bytes, **6,520,152 lines
 | 3b | regex search, 1 GB (`\b(ERROR\|WARN)\b`) | progress + cancellable | **0.28 s** (0.283–0.291 s; v1: 0.46–0.53 s) → 1 392 360 hits | pass |
 | 4 | peak memory | < 400 MB | **49 MB private commit** (v1: 49 MB); 1 063 MB working set, of which ~1 024 MB is the mmap'd file | see note |
 | 5 | scrolling 10 000 rows | no visible stutter | p50 **6.98 ms**, p95 **7.3 ms**, max **13.9 ms** per frame (v1: p50 7.0, p95 8–12, max 15.4); 5 208 rows/s | pass |
-| 6 | release executable | ≤ 30 MB | **24.1 MB** (25 309 696 bytes; v1: 7.2 MB) — 16.0 MB of it is the embedded CJK font | pass |
+| 6 | release executable | ≤ 30 MB | **23.6 MB** (24 758 784 bytes; v1: 7.2 MB) — 15.1 MB of it is the embedded CJK font | pass |
 
 The numbers above are from the i18n/encoding build and are compared against the v1 record in
 [`docs/bench.txt`](docs/bench.txt) on the same machine and the same 1 GB file: every re-measured
 path is at or below the v1 figure, so the "no performance regression (±15 %)" budget is not
-consumed. The one real cost of this change is the executable size: 15.6 MB of font buys
+consumed. The one real cost of this change is the executable size: 15.1 MB of font buys
 CJK/Cyrillic coverage without depending on system fonts.
 
 Extras printed by `--bench`:
@@ -348,8 +363,8 @@ label is replaced by `[!!key!!]`, so any remaining readable English is a hardcod
 - **No minimap, no editing, no wrap-long-lines** (out of scope for v1).
 - Follow-tail does not auto-rerun an active search/filter; the status bar marks results stale
   until the query or a filter changes.
-- `bold` is rendered as a brightened colour, not a bolder face: egui's bundled monospace has no
-  bold variant and no bold font file is shipped.
+- `bold` is rendered as a brightened colour, not a bolder face: the bundled font ships at Medium
+  weight only (no Bold), so there is no second weight to switch to.
 - Level classification only looks at the first 160 bytes of a line, so a format that puts the
   level at the very end of a long line is counted as OTHER.
 - Encoding detection is heuristic: a GBK file whose bytes happen to be valid UTF-8 is shown as
@@ -359,12 +374,14 @@ label is replaced by `[!!key!!]`, so any remaining readable English is a hardcod
   while the search itself scans raw bytes; a CJK match can therefore be reported on a line but not
   highlighted at the exact byte offset. Searching for CJK text inside a legacy-encoded file only
   matches if the query bytes equal the file's bytes (UTF-8 query vs GBK file does not match).
-- The bundled face is Noto Sans Mono CJK SC only. Arabic/Hebrew render with the right glyphs but
-  **no bidi reordering** (egui lays text out left to right), and Thai/Devanagari may be missing
-  glyphs entirely; both fall back to egui's fonts or to tofu.
+- The embedded face is Noto Sans Mono CJK SC Medium only (the UI additionally prefers the system
+  proportional face). Arabic/Hebrew render with the right glyphs but **no bidi reordering** (egui
+  lays text out left to right), and Thai/Devanagari may be missing glyphs entirely; both fall back
+  to egui's fonts or to tofu.
 - The translation catalogue is small and hand-written; `zh-CN` is the only translated locale, and
   new UI strings must be added to both files (the key-alignment test enforces it).
-- Two-thirds of the executable is the embedded CJK font, which is the price of "no missing glyphs
-  and no system font dependency"
+- Two-thirds of the executable is the embedded CJK font, which is the price of "no missing glyphs".
+  Log text never depends on system fonts; the UI face does, falling back to the embedded monospace
+  when the platform has none.
 - The memory mapped file counts towards the process working set (see the memory note above).
 - `panic = "abort"` is used for release builds; a panic kills the process instead of unwinding.

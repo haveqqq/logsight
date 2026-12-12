@@ -56,7 +56,7 @@ cargo build --release
 ./target/release/logsight                # macOS / Linux
 ```
 
-產物：`target/release/logsight.exe`（約 24 MB，其中約 16 MB 是內嵌的中日韓字型）。
+產物：`target/release/logsight.exe`（約 24 MB，其中約 15.1 MB 是內嵌的中日韓字型）。
 需要 Rust 1.95+（edition 2021）。Windows 是主要目標平台；除 RSS 讀取外沒有 Windows 專屬邏輯，
 Linux 有回退實作，其它平台顯示 "n/a"。
 
@@ -190,11 +190,23 @@ Java 執行緒+logger 名、Python 堆疊框架與引號字串。
 
 ### 字型（`src/fonts.rs`、`assets/fonts/`）
 
-Noto Sans Mono CJK SC Regular（OFL 1.1，`assets/fonts/LICENSE`）用 `include_bytes!` 嵌入，
-並註冊為等寬與比例兩個家族的首選字型，egui 內建字型留在其後作為回退。
-所有文字共用一套等寬字型，中日韓、西里爾、拉丁日誌都保持同一格寬。
+兩套字型，都在啟動時決定：
 
-代價：字型約佔執行檔 15.6 MB。
+- **日誌文字** —— Noto Sans Mono CJK SC **Medium**（OFL 1.1，`assets/fonts/LICENSE`）用
+  `include_bytes!` 嵌入，註冊為等寬家族的首選字型。半角拉丁/西里爾寬度恰為全角中日韓的一半，
+  混排時欄位仍然對齊。上游這個家族只發佈 Regular 與 Bold，所以內建的是可變字型 `wght=500`
+  的實例化結果：比 Regular 粗一階，字形與度量不變。
+- **介面文字** —— 系統比例中日韓無襯線字型：Windows 先試微軟雅黑（`C:\Windows\Fonts\msyh.ttc`，
+  face 0），再試 `msyhl.ttc`、`simhei.ttf`；macOS 先試 PingFang 再試 STHeiti；Linux 試
+  `/usr/share/fonts/...` 下的 `NotoSansCJK-Regular.ttc`。讀取時帶上 collection index，`.ttc` 因此可用。
+  **不安裝也不打包任何系統字型**：候選路徑全讀不到時，介面回退到內建等寬字型照常繪製。
+- 兩個家族都保留 egui 內建字型作為回退。
+
+字級比 egui 預設大 1 點（正文 13 → 14、小字 9 → 10、標題 18 → 19）；日誌行 14 pt，
+行高取自字型度量而非常數，所以虛擬捲動仍然精確。
+
+代價：內建字型約佔執行檔 15.1 MB；系統介面字型不佔體積，代價是沒有系統中日韓無襯線字型的
+機器上介面會退回等寬。
 
 ## 效能
 
@@ -209,7 +221,7 @@ Noto Sans Mono CJK SC Regular（OFL 1.1，`assets/fonts/LICENSE`）用 `include_
 | 3b | 1 GB 正規表示式搜尋 | 有進度、可取消 | **0.28 s** → 1,392,360 命中 | 通過 |
 | 4 | 峰值記憶體 | < 400 MB | **私有提交 49 MB**；工作集 1,063 MB（含 mmap 檔案） | 見說明 |
 | 5 | 捲動 10 000 行 | 無明顯卡頓 | p50 **6.98 ms**、p95 **7.3 ms**、最大 **13.9 ms** | 通過 |
-| 6 | release 執行檔 | ≤ 30 MB | **24.1 MB**（其中 16.0 MB 為字型） | 通過 |
+| 6 | release 執行檔 | ≤ 30 MB | **23.6 MB**（24,758,784 位元組；其中 15.1 MB 為字型） | 通過 |
 
 記憶體說明：工作集包含所有被觸碰過的 mmap 頁，因此 1 GB 檔案在索引+搜尋後顯示約 1,063 MB 的
 「RSS」——那些是可回收的頁快取，不是應用程式配置。對應「< 400 MB」意圖的數字是私有提交：**約 50 MB**。
@@ -251,12 +263,12 @@ i18n 鍵與佔位符對齊、偽語言、語言解析順序；字面/正規表�
   UTF-8 中文會被高估，多出來的只是右側一點空白，不會藏住行尾。行上螢幕時超過 32 KiB 的部分不排版（以 `+N bytes` 提示代替），詳情面板不受此限。
 - **沒有 minimap、沒有編輯、不自動換行**。
 - 跟隨尾部不會自動重跑目前搜尋/過濾；狀態列會把結果標記為過期。
-- `bold` 用提亮顏色表現，而不是更粗的字形。
+- `bold` 用提亮顏色表現，而不是更粗的字形：內建字型只有 Medium 一檔，沒有內建 Bold。
 - 等級分類只看每行前 160 位元組。
 - 編碼辨識是啟發式：位元組恰好是合法 UTF-8 的 GBK 檔案會被當作 UTF-8；很短的樣本可能有歧義。
 - 對 UTF-16/GBK/Big5/Shift_JIS 檔案，行內搜尋高亮作用於解碼後的 UTF-8 文字，而搜尋本身掃描原始位元組；
   中文命中可能被回報在某行，但不會在精確位元組偏移處高亮。
-- 內建字型只有 Noto Sans Mono CJK SC；阿拉伯/希伯來文字有字形但**沒有雙向重排**；泰語/天城文可能缺字形。
-- 可執行檔三分之二是內嵌中日韓字型。
+- 內建字型只有 Noto Sans Mono CJK SC Medium（介面另外優先使用系統比例字型）；阿拉伯/希伯來文字有字形但**沒有雙向重排**；泰語/天城文可能缺字形。
+- 可執行檔三分之二是內嵌中日韓字型；介面字型來自系統，讀不到時回退內建等寬。
 - mmap 的檔案會計入行程工作集。
 - release 建置使用 `panic = "abort"`。

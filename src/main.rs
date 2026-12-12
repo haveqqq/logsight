@@ -232,7 +232,7 @@ fn run_bench(path: &PathBuf) -> Result<(), String> {
 
 fn bench_first_screen(src: &Source, rules: &RuleSet, idx: &LineIndex, rows: usize) -> usize {
     let ctx = egui::Context::default();
-    let font = egui::FontId::monospace(13.0);
+    let font = egui::FontId::monospace(fonts::LOG_FONT_SIZE);
     let mut cache = RowCache::default();
     let mut laid = 0usize;
     let mut matcher_spans: Vec<(usize, usize)> = Vec::new();
@@ -517,7 +517,8 @@ impl App {
         language: String,
         settings_path: PathBuf,
     ) -> App {
-        let font = egui::FontId::monospace(13.0);
+        let font = egui::FontId::monospace(fonts::LOG_FONT_SIZE);
+        // Derived from the face's metrics, so it follows the font size.
         let row_height = cc.egui_ctx.fonts_mut(|f| f.row_height(&font)).round() + 3.0;
         let char_w = cc.egui_ctx.fonts_mut(|f| f.glyph_width(&font, '0')).max(1.0);
         App {
@@ -1330,7 +1331,7 @@ impl App {
                         ui.label(
                             egui::RichText::new(i18n::tr("body.drop"))
                                 .color(palette::GUTTER)
-                                .size(18.0),
+                                .size(19.0),
                         );
                     });
                     return;
@@ -1346,7 +1347,7 @@ impl App {
                         i18n::tr("body.no_match")
                     };
                     ui.centered_and_justified(|ui| {
-                        ui.label(egui::RichText::new(msg).color(palette::GUTTER).size(16.0));
+                        ui.label(egui::RichText::new(msg).color(palette::GUTTER).size(17.0));
                     });
                     return;
                 }
