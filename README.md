@@ -15,7 +15,7 @@
 </p>
 
 <p align="center">
-  简体中文 | <a href="README.en.md">English</a>
+  <a href="README.md">简体中文</a> | <a href="README.en.md">English</a> | <a href="README.zh-TW.md">繁體中文</a> | <a href="README.ja.md">日本語</a> | <a href="README.ko.md">한국어</a> | <a href="README.de.md">Deutsch</a>
 </p>
 
 它只取了 EmEditor 这类工具里“大文件 + 日志着色”的那一半——它是查看器，不是编辑器。
@@ -47,7 +47,7 @@ Linux 有回退实现，其它平台显示 "n/a"。
 ```sh
 logsight big.log                       # 打开查看器
 logsight --toml rules.toml big.log     # 追加高亮规则
-logsight --lang zh-CN big.log          # 强制界面语言（auto | en | zh-CN | en-XA）
+logsight --lang zh-CN big.log          # 强制界面语言（auto | en | zh-CN | zh-TW | ja | ko | de | en-XA）
 logsight --follow app.log              # 以跟随尾部模式启动
 logsight --bench big.log               # 无头基准（索引/搜索/内存）
 logsight --bench-window big.log        # 测量真实冷启动，打印后退出
@@ -62,7 +62,7 @@ logsight --bench-scroll big.log        # 滚动 10 000 行，打印每帧耗时�
 
 | | |
 |---|---|
-| 已内置 | 英文（`en`）、简体中文（`zh-CN`） |
+| 已内置 | 英文（`en`）、简体中文（`zh-CN`）、繁體中文（`zh-TW`）、日本語（`ja`）、한국어（`ko`）、Deutsch（`de`） |
 | 设置方式 | `logsight.toml` 的 `language`、命令行 `--lang`，或顶栏的**语言**下拉（立即生效，无需重启） |
 | `auto` | 跟随操作系统界面语言（`sys-locale`），找不到则回退 `en` |
 | 额外语言 | 把 `de.yml`（或 `.yaml` / `.json` / `.toml`）放进 exe 旁的 `locales/`；它按键覆盖内置词条，未提供的键回退英文 |
@@ -91,7 +91,7 @@ logsight --bench-scroll big.log        # 滚动 10 000 行，打印每帧耗时�
 
 ```toml
 # logsight.toml — 设置与高亮规则共用一个文件
-language = "auto"        # auto | en | zh-CN | locales/ 里的任意语言
+language = "auto"        # auto | en | zh-CN | zh-TW | ja | ko | de | locales/ 里的任意语言
 
 # 用户规则先于内置规则应用，因此会覆盖内置规则
 [[rules]]

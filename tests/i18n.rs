@@ -35,31 +35,33 @@ fn placeholders(text: &str) -> BTreeSet<String> {
 }
 
 #[test]
-fn both_shipped_locales_exist() {
+fn all_shipped_locales_exist() {
     let c = shipped();
-    assert!(c.contains_key("en"), "locales/en.yml");
-    assert!(c.contains_key("zh-CN"), "locales/zh-CN.yml");
+    for tag in ["en", "zh-CN", "zh-TW", "ja", "ko", "de"] {
+        assert!(c.contains_key(tag), "locales/{tag}.yml is missing");
+    }
 }
 
 #[test]
 fn key_sets_are_identical() {
     let c = shipped();
     let en = &c["en"];
-    let zh = &c["zh-CN"];
     let en_keys: BTreeSet<&String> = en.keys().collect();
-    let zh_keys: BTreeSet<&String> = zh.keys().collect();
-    let missing: Vec<_> = en_keys.difference(&zh_keys).collect();
-    let extra: Vec<_> = zh_keys.difference(&en_keys).collect();
-    assert!(
-        missing.is_empty(),
-        "zh-CN is missing {} key(s): {missing:?}",
-        missing.len()
-    );
-    assert!(
-        extra.is_empty(),
-        "zh-CN has {} key(s) that en does not: {extra:?}",
-        extra.len()
-    );
+    for (locale, messages) in &c {
+        let keys: BTreeSet<&String> = messages.keys().collect();
+        let missing: Vec<_> = en_keys.difference(&keys).collect();
+        let extra: Vec<_> = keys.difference(&en_keys).collect();
+        assert!(
+            missing.is_empty(),
+            "{locale} is missing {} key(s): {missing:?}",
+            missing.len()
+        );
+        assert!(
+            extra.is_empty(),
+            "{locale} has {} key(s) that en does not: {extra:?}",
+            extra.len()
+        );
+    }
     assert!(!en_keys.is_empty());
 }
 
@@ -67,11 +69,12 @@ fn key_sets_are_identical() {
 fn placeholder_sets_match_per_key() {
     let c = shipped();
     let en = &c["en"];
-    let zh = &c["zh-CN"];
-    for (key, value) in en {
-        let want = placeholders(value);
-        let got = placeholders(&zh[key]);
-        assert_eq!(want, got, "placeholder mismatch for {key:?}");
+    for (locale, messages) in &c {
+        for (key, value) in en {
+            let want = placeholders(value);
+            let got = placeholders(&messages[key]);
+            assert_eq!(want, got, "{locale}: placeholder mismatch for {key:?}");
+        }
     }
 }
 
@@ -112,9 +115,10 @@ fn pseudo_locale_marks_every_key() {
 }
 
 #[test]
-fn placeholders_are_filled_in_both_languages() {
+fn placeholders_are_filled_in_every_language() {
     let _g = LOCK.lock().unwrap();
-    for locale in [i18n::EN, i18n::ZH_CN] {
+    let locales = i18n::available_locales();
+    for locale in &locales {
         i18n::set_language(locale);
         let text = i18n::tr_args(
             "status.matches",
@@ -140,17 +144,17 @@ fn unknown_keys_never_panic() {
 #[test]
 fn runtime_override_falls_back_to_english() {
     let _g = LOCK.lock().unwrap();
-    let dir = std::env::temp_dir().join("logsight-tests").join("locales-de");
+    let dir = std::env::temp_dir().join("logsight-tests").join("locales-xx");
     std::fs::create_dir_all(&dir).unwrap();
-    write(&dir, "de.yml", "_version: 1\nui.open: \"Öffnen\"\n");
+    write(&dir, "xx.yml", "_version: 1\nui.open: \"Öffnen\"\n");
     write(&dir, "en.yml", "_version: 1\nui.open: \"Open\"\n");
 
     assert_eq!(i18n::load_overrides(&dir), 2);
-    i18n::set_language("de");
+    i18n::set_language("xx");
     assert_eq!(i18n::tr("ui.open"), "Öffnen");
     // not translated in de.yml -> embedded English, not "ui.follow"
     assert_eq!(i18n::tr("ui.follow"), "follow");
-    assert!(i18n::available_locales().contains(&"de".to_string()));
+    assert!(i18n::available_locales().contains(&"xx".to_string()));
 
     i18n::set_language(i18n::EN);
     let _ = std::fs::remove_dir_all(&dir);
@@ -161,6 +165,10 @@ fn language_resolution_follows_setting_then_system_then_english() {
     let available = i18n::available_locales();
     assert!(available.contains(&i18n::EN.to_string()));
     assert!(available.contains(&i18n::ZH_CN.to_string()));
+    assert!(available.contains(&i18n::ZH_TW.to_string()));
+    assert!(available.contains(&i18n::JA.to_string()));
+    assert!(available.contains(&i18n::KO.to_string()));
+    assert!(available.contains(&i18n::DE.to_string()));
 
     // explicit setting wins, including regional variants of a shipped language
     assert_eq!(i18n::resolve(i18n::ZH_CN), i18n::ZH_CN);

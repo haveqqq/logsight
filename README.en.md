@@ -15,7 +15,7 @@
 </p>
 
 <p align="center">
-  <a href="README.md">简体中文</a> | English
+  <a href="README.md">简体中文</a> | English | <a href="README.zh-TW.md">繁體中文</a> | <a href="README.ja.md">日本語</a> | <a href="README.ko.md">한국어</a> | <a href="README.de.md">Deutsch</a>
 </p>
 It borrows only the "big file + log colouring" half of something like EmEditor — it is a
 viewer, not an editor.
@@ -51,7 +51,7 @@ elsewhere.
 ```sh
 logsight big.log                       # open the viewer
 logsight --toml rules.toml big.log     # extra highlight rules
-logsight --lang zh-CN big.log          # force the UI language (auto | en | zh-CN | en-XA)
+logsight --lang zh-CN big.log          # force the UI language (auto | en | zh-CN | zh-TW | ja | ko | de | en-XA)
 logsight --follow app.log              # start in follow-tail mode
 logsight --bench big.log               # headless benchmark (index/search/memory)
 logsight --bench-window big.log        # measure real cold start, print, exit
@@ -67,7 +67,7 @@ directory (override with `--toml`); see `logsight.toml.example`.
 
 | | |
 |---|---|
-| shipped | English (`en`), Simplified Chinese (`zh-CN`) |
+| shipped | English (`en`), Simplified Chinese (`zh-CN`), Traditional Chinese (`zh-TW`), Japanese (`ja`), Korean (`ko`), German (`de`) |
 | setting | `language` in `logsight.toml`, `--lang` on the command line, or the **language** dropdown in the top bar (applied immediately, no restart) |
 | `auto` | follows the OS UI language (`sys-locale`), falling back to `en` |
 | extra locales | drop `de.yml` (or `.yaml` / `.json` / `.toml`) into `locales/` next to the exe; it overrides the embedded strings per key, and any key you leave out falls back to English |
@@ -98,7 +98,7 @@ highlighted in place.
 
 ```toml
 # logsight.toml — one file for settings and highlight rules
-language = "auto"        # auto | en | zh-CN | any locale in locales/
+language = "auto"        # auto | en | zh-CN | zh-TW | ja | ko | de | any locale in locales/
 
 # user rules are applied before the built-in ones, so they win
 [[rules]]

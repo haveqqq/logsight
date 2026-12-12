@@ -27,12 +27,16 @@ mod embedded {
 pub const AUTO: &str = "auto";
 pub const EN: &str = "en";
 pub const ZH_CN: &str = "zh-CN";
+pub const ZH_TW: &str = "zh-TW";
+pub const JA: &str = "ja";
+pub const KO: &str = "ko";
+pub const DE: &str = "de";
 /// Pseudo-locale (`--lang en-XA`): every string becomes `[!!key!!]`, which makes
 /// a hardcoded, untranslated UI string obvious in a screenshot.
 pub const PSEUDO: &str = "en-XA";
 
 /// Locales offered in the settings dropdown, in display order.
-pub const CHOICES: [&str; 3] = [AUTO, EN, ZH_CN];
+pub const CHOICES: [&str; 7] = [AUTO, EN, ZH_CN, ZH_TW, JA, KO, DE];
 
 type Catalogue = HashMap<String, HashMap<String, String>>;
 
@@ -144,6 +148,10 @@ pub fn language_name(setting: &str) -> String {
         AUTO => tr("ui.language.auto"),
         EN => tr("ui.language.en"),
         ZH_CN => tr("ui.language.zh"),
+        ZH_TW => "繁體中文".to_string(),
+        JA => "日本語".to_string(),
+        KO => "한국어".to_string(),
+        DE => "Deutsch".to_string(),
         other => other.to_string(),
     }
 }
@@ -214,6 +222,10 @@ fn substitute(template: &str, args: &[(&str, &str)]) -> String {
 mod tests {
     use super::*;
 
+    /// The catalogue state is process-global; tests that switch languages must
+    /// not interleave, or one test observes another's locale.
+    static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
     #[test]
     fn placeholders_are_substituted_by_name() {
         assert_eq!(
@@ -238,6 +250,7 @@ mod tests {
 
     #[test]
     fn english_strings_resolve_and_missing_keys_fall_back() {
+        let _g = LOCK.lock().unwrap();
         set_language(EN);
         assert!(!tr("ui.open").is_empty());
         assert_ne!(tr("ui.open"), "ui.open");
@@ -247,6 +260,7 @@ mod tests {
 
     #[test]
     fn pseudo_locale_marks_every_key() {
+        let _g = LOCK.lock().unwrap();
         set_language(PSEUDO);
         assert_eq!(tr("ui.open"), "[!!ui.open!!]");
         assert_eq!(
@@ -259,6 +273,7 @@ mod tests {
 
     #[test]
     fn chinese_locale_is_complete() {
+        let _g = LOCK.lock().unwrap();
         set_language(ZH_CN);
         assert_eq!(tr("ui.levels.all"), "全部");
         assert_eq!(
@@ -272,13 +287,13 @@ mod tests {
     fn unknown_runtime_locale_falls_back_to_english() {
         let mut overrides = Catalogue::new();
         overrides.insert(
-            "de".into(),
+            "xx".into(),
             HashMap::from([("ui.open".to_string(), "Öffnen".to_string())]),
         );
         // translated key comes from the override file
-        assert_eq!(lookup(&overrides, "de", "ui.open").as_deref(), Some("Öffnen"));
+        assert_eq!(lookup(&overrides, "xx", "ui.open").as_deref(), Some("Öffnen"));
         // missing key falls back to the embedded English text, not the key
         let en = lookup(&Catalogue::new(), EN, "ui.follow").unwrap();
-        assert_eq!(lookup(&overrides, "de", "ui.follow").as_deref(), Some(en.as_str()));
+        assert_eq!(lookup(&overrides, "xx", "ui.follow").as_deref(), Some(en.as_str()));
     }
 }

@@ -1,0 +1,206 @@
+<p align="center">
+  <img src="assets/logo.svg" width="96" height="96" alt="LogSight logo">
+</p>
+
+<h1 align="center">LogSight</h1>
+
+<p align="center">
+  1 GB 以上のログのための高速な読み取り専用ビューア — Rust + egui、単一実行ファイル。
+</p>
+
+<p align="center">
+  <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-blue"></a>
+  <a href="https://github.com/haveqqq/logsight/releases"><img alt="Platform" src="https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-lightgrey"></a>
+  <img alt="Rust" src="https://img.shields.io/badge/rust-1.88%2B-orange">
+</p>
+
+<p align="center">
+  <a href="README.md">简体中文</a> | <a href="README.en.md">English</a> | <a href="README.zh-TW.md">繁體中文</a> | 日本語 | <a href="README.ko.md">한국어</a> | <a href="README.de.md">Deutsch</a>
+</p>
+
+> コミュニティ翻訳：本ドキュメントはプロジェクト作者による翻訳です。ネイティブ話者による修正を歓迎します。
+
+EmEditor のような「巨大ファイル + ログ着色」の部分だけを取り出したツールです。エディタではなくビューアです。
+
+- **mmap でオープン** — ファイルをメモリに読み込まず、最初のフレームは約 0.3–0.5 秒
+- **疎な行インデックス** をバックグラウンドで構築し、構築中でもスクロール可能
+- 表示中の行だけをデコード・着色・レイアウト（galley キャッシュで再整形なし）
+- レベルフィルタ（件数付き）、リテラル/正規表現検索、「一致行のみ」、tail 追従
+- syslog / logback / Python / JSONL のハイライトを内蔵、`logsight.toml` でルール追加
+- 単一実行ファイル、ランタイム依存なし
+- **英語 / 簡体字中国語 / 繁体字中国語 / 日本語 UI** — 即時切替、既定ではシステム言語に追従、exe 隣の `locales/` からコミュニティ翻訳を読み込み可能（再ビルド不要）
+- **Noto Sans Mono CJK SC を同梱**（OFL 1.1）：ラテン、キリル、中国語、日本語、韓国語のログが豆腐にならず、等幅の桁も揃う
+- エンコーディング自動判定と手動上書き：UTF-8、UTF-16LE/BE、GBK、Big5、Shift_JIS、Windows-1252。不正バイトは `U+FFFD` に置換し、行を捨てない
+
+## ビルド
+
+```sh
+cargo build --release
+./target/release/logsight.exe            # Windows
+./target/release/logsight                # macOS / Linux
+```
+
+成果物：`target/release/logsight.exe`（約 24 MB、うち約 16 MB は同梱フォント）。
+Rust 1.95+（edition 2021）が必要です。Windows が主対象ですが、RSS 取得以外に Windows 専用ロジックはありません。
+
+## 実行
+
+```sh
+logsight big.log                       # ビューアを開く
+logsight --toml rules.toml big.log     # 追加のハイライトルール
+logsight --lang zh-CN big.log          # UI 言語を強制（auto | en | zh-CN | en-XA）
+logsight --follow app.log              # tail 追従モードで起動
+logsight --bench big.log               # ヘッドレス基準測定（索引/検索/メモリ）
+logsight --bench-window big.log        # 実ウィンドウのコールドスタートを測定して終了
+logsight --bench-scroll big.log        # 10 000 行スクロールしてフレーム時間を出力
+```
+
+ウィンドウへのファイルドロップ、または **Open** でも開けます。
+
+`logsight.toml` は exe と同じ場所、次にカレントディレクトリから読み込まれます（`--toml` で上書き）。
+
+## UI 言語
+
+| | |
+|---|---|
+| 同梱 | 英語（`en`）、簡体字中国語（`zh-CN`）、繁体字中国語（`zh-TW`）、日本語（`ja`）、韓国語（`ko`）、ドイツ語（`de`） |
+| 設定 | `logsight.toml` の `language`、`--lang`、または上部バーの言語ドロップダウン（即時反映） |
+| `auto` | OS の UI 言語（`sys-locale`）に追従、なければ `en` |
+| 追加言語 | exe 隣の `locales/` に `de.yml` などを置くとキー単位で上書き、未指定は英語にフォールバック |
+
+ログ本文は翻訳しません。翻訳対象は UI のみです。
+
+未抽出の文字列を確認するには `--lang en-XA` で起動します。翻訳済みラベルが `[!!key!!]` になり、
+英語のまま表示される箇所がハードコードです。
+
+## UI
+
+| 領域 | 内容 |
+|------|------|
+| 上部バー | 開く · ファイル名 + サイズ · 検索ボックス · `Aa` · `.*` · 一致行のみ · 追従 · ルール再読込 · **言語** · **エンコーディング** |
+| フィルタバー | `all` + `ERROR / WARN / INFO / DEBUG / TRACE / OTHER` チップ（件数付き） |
+| メイン | 行番号 + 仮想スクロール、レベル着色、タイムスタンプ、JSON のキー/文字列/数値、ERROR 行の赤背景 |
+| ステータスバー | 現在行 / 可視行 · エンコーディング（自動/手動） · 索引の進捗または時間 · 一致件数と検索時間 · ワーキングセット / プライベートメモリ |
+
+ショートカット：`Ctrl+O` 開く · `Ctrl+F` 検索 · `Ctrl+R` ルール再読込 · `Esc` 検索解除。
+
+## 設定
+
+```toml
+# logsight.toml — 設定とハイライトルールを 1 ファイルに
+language = "auto"        # auto | en | zh-CN | zh-TW | ja | locales/ の任意の言語
+
+[[rules]]
+name = "level"
+pattern = '\b(ERROR|FATAL)\b'
+color = "#ff6b81"
+bold = true
+
+[[rules]]
+name = "tenant"
+pattern = '\btenant=[a-z0-9-]+'
+color = "#7fd1ff"
+italic = true
+enabled = false
+```
+
+対応キー：`name`、`pattern`（正規表現）、`color`、`bold`、`italic`、`background`、`enabled`。
+TOML 破損・不正な色・不正な正規表現はフィルタバーに赤字で表示され、内蔵ルールは動作を続けます。
+
+## 設計
+
+### オープンと索引（`src/file.rs`）
+
+ファイル全体を `mmap` し、常駐インデクサスレッドが `memchr` で走査して索引を追加します。
+
+- **索引の粒度：64 行ごとに `u64` 1 個**（`LINES_PER_BLOCK`）。行 *n* は `starts[n/64]` から最大 63 個の改行をたどって解決。
+  1 GB / 650 万行で **0.78 MB**（行単位索引なら 52 MB）。
+- 1 MiB ごとに `starts` / `total_lines` / レベル件数を同じミューテックスで公開し、索引済み部分はすぐスクロール可能。
+- 同じ走査で各行先頭 160 バイトからレベルを判定し、チップの件数を集計。
+- **成長**：`set_data` で新しいマッピングに切り替え、未終端の最終行を巻き戻してから末尾を索引。**切り詰め/ローテーション**は索引をリセット。
+- エンコーディングは 64 KiB サンプルから 1 回だけ判定：**BOM** → **NUL 密度 UTF-16** → **UTF-8 検証**（少数の壊れたバイトを許容）→ **`chardetng`** → **UTF-8 lossy**。
+  デコードは可視行単位（`Cow<str>`）。
+- **エンコーディングドロップダウン**で上書き可能。索引はバイトオフセットなので再デコードはほぼ無コスト。改行幅が変わる場合のみ索引を再構築。
+
+### レンダリング（`src/render.rs`、`src/main.rs`）
+
+`ScrollArea::show_rows` が返す可視行だけを、mmap からスライス → デコード → ハイライト → 単一の `LayoutJob` にまとめて描画。
+
+- galley は 512 行 FIFO で `(cache epoch, line)` をキーにキャッシュ。ルール・ファイル・結果が変わると epoch を進める。
+- **8 KiB** を超える行は `… (+N bytes not shown)` を付けて切り詰め、1 行でフレームを止めない。
+- 行の高さは固定（フォント行高 + 3）。これが仮想スクロールの正確さを支える。
+
+### 検索（`src/search.rs`）
+
+クエリごとにキャンセル可能なスレッド：
+
+- `memchr` で改行を走査（行ごとのアロケーションなし）
+- リテラル（大小区別）：`memchr::memmem`（SIMD）
+- リテラル（大小無視）：`memchr2` + `eq_ignore_ascii_case`
+- 正規表現：`regex::bytes` + `case_insensitive`（不正 UTF-8 でも停止しない）
+- 1 MiB ごとに進捗公開とキャンセル確認
+- 同じ走査でレベルチップ用の可視行リストも構築し、「一致行のみ」+ レベルフィルタを 1 回で処理
+
+tail 追従は `notify`。変更イベントで再マップし、前回オフセットから索引を継続。追記時に検索は自動再実行しません（「結果が古い」と表示）。
+
+### 国際化（`src/i18n.rs`、`locales/`）
+
+`rust-i18n` が `locales/*.yml` をコンパイル時に埋め込み（`i18n!("locales")`、`fallback = "en"`）。起動時に exe 隣の `locales/` を上書き読み込みします。
+
+- すべての UI 文字列は `i18n::tr("key")` / `tr_args`。キーが識別子。
+- プレースホルダは名前付き（`{count}`、`{path}`）で、文字列連結は一切なし。
+- 検索順：実行時上書き（現在ロケール）→ 実行時 `en` → 埋め込みロケール → 埋め込み `en`。
+- ロケール解決：設定 → `sys-locale` → `en`（`zh-Hant-TW` は `zh-TW` に一致）。
+- `--lang en-XA` は擬似ロケールで、全文字列が `[!!key!!]` になり、ハードコードを発見できます。
+
+### フォント（`src/fonts.rs`、`assets/fonts/`）
+
+Noto Sans Mono CJK SC Regular（OFL 1.1）を `include_bytes!` で埋め込み、等幅・比例両ファミリの先頭に登録。egui 内蔵フォントはフォールバックとして後ろに残します。
+すべて等幅なので、中国語・日本語・韓国語・キリル・ラテンが混在しても桁が揃います。コストは実行ファイル約 15.6 MB。
+
+## パフォーマンス
+
+開発機：**i7-13700、64 GB RAM、Windows、NVMe**。ファイル：1,073,741,824 バイト、**6,520,152 行**。
+
+| 指標 | 目標 | 実測（中央値） | 結果 |
+|---|---|---|---|
+| コールドスタート → 最初の操作可能フレーム | < 1.5 s | **0.115 s** | 合格 |
+| 1 GB の全索引 | < 6 s | **0.44 s** | 合格 |
+| 1 GB リテラル検索（`ERROR`） | < 3 s | **0.64 s**（990,028 件） | 合格 |
+| 1 GB 正規表現検索 | 進捗 + キャンセル可能 | **0.28 s**（1,392,360 件） | 合格 |
+| ピークメモリ | < 400 MB | **プライベートコミット 49 MB**（ワーキングセットは mmap を含む） | 注記参照 |
+| 10 000 行スクロール | 目立つ引っかかりなし | p50 **6.98 ms**、p95 **7.3 ms**、最大 **13.9 ms** | 合格 |
+| release 実行ファイル | ≤ 30 MB | **24.1 MB**（うち 16.0 MB がフォント） | 合格 |
+
+メモリ注記：ワーキングセットには mmap したページが含まれるため 1 GB ファイルでは約 1,063 MB と表示されますが、これは回収可能なページキャッシュです。「< 400 MB」に対応するのはプライベートコミット **約 50 MB** です。
+
+```sh
+python scripts/gen_log.py --size 1GB --out D:/tmp/logsight-bench.log
+./target/release/logsight.exe --bench D:/tmp/logsight-bench.log
+rm D:/tmp/logsight-bench.log
+```
+
+## テスト
+
+`cargo test` で、索引（CRLF、最終行、空ファイル、超長行、64 行ブロック境界）、エンコーディング（UTF-8/UTF-16/GBK/Big5/Shift_JIS/Windows-1252、不正バイト、境界で切れた文字）、i18n（キーとプレースホルダの一致、擬似ロケール、フォールバック）、検索（リテラル/正規表現/大小/キャンセル/進捗）、レベル分類、フォントの字形を検証します。
+
+## 言語の追加
+
+1. `locales/en.yml` を `locales/<tag>.yml` にコピー（BCP 47：`de`、`pt-BR`、`zh-TW`…）。`_version: 1` とキー名はそのまま、値だけ翻訳。
+2. 英語値の `{placeholder}` をすべて残す（名前一致、位置は自由）。
+3. `locales/` に入れて再ビルドするか、exe 隣の `locales/` に置いて上部バーで選択。
+4. `cargo test --test i18n` を実行。詳細は [CONTRIBUTING.md](CONTRIBUTING.md)。
+
+## 既知の制限
+
+- **横スクロールなし**。ウィンドウより広い行は切り取られ、長行は 8 KiB で打ち切られます。
+- minimap、編集、折り返しはありません。
+- tail 追従は検索を自動再実行しません（結果は古いと表示）。
+- `bold` は明るい色で表現（同梱フォントに太字なし）。
+- レベル判定は行頭 160 バイトのみ。
+- エンコーディング判定はヒューリスティック。GBK がたまたま有効な UTF-8 なら UTF-8 と表示されます。
+- UTF-16/GBK/Big5/Shift_JIS では検索は生バイト、ハイライトはデコード後の UTF-8。CJK の一致が行単位で報告されても、正確なバイト位置でハイライトされないことがあります。
+- 同梱フォントは Noto Sans Mono CJK SC のみ。アラビア語/ヘブライ語は字形はあるが**双方向の並べ替えなし**。タイ語/デーヴァナーガリーは字形がない場合があります。
+- 実行ファイルの約 3 分の 2 が同梱フォントです。
+- mmap したファイルはプロセスのワーキングセットに計上されます。
+- release ビルドは `panic = "abort"`。

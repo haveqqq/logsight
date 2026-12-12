@@ -1,0 +1,202 @@
+<p align="center">
+  <img src="assets/logo.svg" width="96" height="96" alt="LogSight logo">
+</p>
+
+<h1 align="center">LogSight</h1>
+
+<p align="center">
+  Ein schneller, schreibgeschützter Betrachter für Logdateien ab 1 GB — Rust + egui, ein einziges Programm.
+</p>
+
+<p align="center">
+  <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-blue"></a>
+  <a href="https://github.com/haveqqq/logsight/releases"><img alt="Platform" src="https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-lightgrey"></a>
+  <img alt="Rust" src="https://img.shields.io/badge/rust-1.88%2B-orange">
+</p>
+
+<p align="center">
+  <a href="README.md">简体中文</a> | <a href="README.en.md">English</a> | <a href="README.zh-TW.md">繁體中文</a> | <a href="README.ja.md">日本語</a> | <a href="README.ko.md">한국어</a> | Deutsch
+</p>
+
+> Community-Übersetzung: Dieses Dokument wurde vom Projektautor übersetzt. Korrekturen von Muttersprachlern sind willkommen.
+
+Es übernimmt nur die Hälfte „große Datei + Log-Färbung“ von Werkzeugen wie EmEditor — es ist ein Betrachter, kein Editor.
+
+- **Öffnen per mmap** — die Datei wird nie in den Speicher gelesen; erstes Bild nach ca. 0,3–0,5 s
+- **Sparse-Zeilenindex** wird im Hintergrund aufgebaut, Scrollen ist schon währenddessen möglich
+- nur sichtbare Zeilen werden dekodiert, eingefärbt und gesetzt (Galley-Cache, kein Neu-Setzen)
+- Level-Filter mit Zählern, Literal-/Regex-Suche, „nur Treffer“, Tail-Verfolgung
+- integrierte Hervorhebung für syslog / logback / Python / JSONL, eigene Regeln per `logsight.toml`
+- ein einziges Programm, keine Laufzeitabhängigkeiten
+- **UI auf Englisch / Chinesisch (vereinfacht und traditionell) / Deutsch** — sofortiger Wechsel, standardmäßig Systemsprache, Community-Übersetzungen aus `locales/` neben der EXE (kein Neubauen)
+- **Noto Sans Mono CJK SC enthalten** (OFL 1.1): Latein, Kyrillisch, Chinesisch, Japanisch und Koreanisch erscheinen ohne Tofu und bleiben spaltengenau
+- Kodierungserkennung mit manueller Auswahl: UTF-8, UTF-16LE/BE, GBK, Big5, Shift_JIS, Windows-1252; ungültige Bytes werden zu `U+FFFD`, keine Zeile geht verloren
+
+## Bauen
+
+```sh
+cargo build --release
+./target/release/logsight.exe            # Windows
+./target/release/logsight                # macOS / Linux
+```
+
+Artefakt: `target/release/logsight.exe` (ca. 24 MB, davon ca. 16 MB eingebettete CJK-Schrift).
+Benötigt Rust 1.95+ (Edition 2021). Windows ist das Hauptziel; außer der RSS-Abfrage gibt es keine Windows-spezifische Logik.
+
+## Starten
+
+```sh
+logsight big.log                       # Betrachter öffnen
+logsight --toml rules.toml big.log     # zusätzliche Hervorhebungsregeln
+logsight --lang de big.log             # UI-Sprache erzwingen (auto | en | zh-CN | en-XA)
+logsight --follow app.log              # im Tail-Modus starten
+logsight --bench big.log               # Headless-Benchmark (Index/Suche/Speicher)
+logsight --bench-window big.log        # echten Kaltstart messen und beenden
+logsight --bench-scroll big.log        # 10.000 Zeilen scrollen, Frame-Zeiten ausgeben
+```
+
+Dateien lassen sich auch ins Fenster ziehen oder über **Öffnen** laden.
+
+`logsight.toml` wird neben der EXE und dann im aktuellen Verzeichnis gesucht (`--toml` überschreibt).
+
+## UI-Sprachen
+
+| | |
+|---|---|
+| enthalten | Englisch (`en`), Chinesisch vereinfacht (`zh-CN`), traditionell (`zh-TW`), Japanisch (`ja`), Koreanisch (`ko`), Deutsch (`de`) |
+| Einstellung | `language` in `logsight.toml`, `--lang` oder die Sprachauswahl in der Kopfzeile (sofort wirksam) |
+| `auto` | folgt der Systemsprache (`sys-locale`), sonst `en` |
+| weitere | `de.yml` (oder `.yaml`/`.json`/`.toml`) in `locales/` neben der EXE; überschreibt Schlüssel einzeln, fehlende fallen auf Englisch zurück |
+
+Log-Inhalte werden nie übersetzt — nur die Oberfläche.
+
+Nicht übersetzte Strings finden: mit `--lang en-XA` starten; alle übersetzten Labels werden zu `[!!key!!]`, verbleibendes Englisch ist hartkodiert.
+
+## Oberfläche
+
+| Bereich | Inhalt |
+|---------|--------|
+| Kopfzeile | Öffnen · Dateiname + Größe · Suchfeld · `Aa` · `.*` · nur Treffer · Folgen · Regeln neu laden · **Sprache** · **Kodierung** |
+| Filterleiste | `alle` + `ERROR / WARN / INFO / DEBUG / TRACE / OTHER`-Chips mit Zeilenzahlen |
+| Hauptbereich | Zeilennummern + virtuelles Scrollen, Level-Farben, Zeitstempel, JSON-Schlüssel/Strings/Zahlen, ERROR-Zeilen mit rotem Hintergrund |
+| Statusleiste | aktuelle Zeile / sichtbare Zeilen · Kodierung (automatisch/manuell) · Indexfortschritt oder -dauer · Trefferzahl und Suchdauer · Working Set / privater Speicher |
+
+Tastenkürzel: `Ctrl+O` öffnen · `Ctrl+F` Suche · `Ctrl+R` Regeln neu laden · `Esc` Suche leeren.
+
+## Konfiguration
+
+```toml
+# logsight.toml — Einstellungen und Regeln in einer Datei
+language = "auto"        # auto | en | de | zh-CN | zh-TW | beliebige Sprache in locales/
+
+[[rules]]
+name = "level"
+pattern = '\b(ERROR|FATAL)\b'
+color = "#ff6b81"
+bold = true
+
+[[rules]]
+name = "tenant"
+pattern = '\btenant=[a-z0-9-]+'
+color = "#7fd1ff"
+italic = true
+enabled = false
+```
+
+Schlüssel: `name`, `pattern` (Regex), `color`, `bold`, `italic`, `background`, `enabled`.
+Kaputtes TOML, ungültige Farben oder Regexe erscheinen rot in der Filterleiste; die eingebauten Regeln laufen weiter.
+
+## Aufbau
+
+### Öffnen und Index (`src/file.rs`)
+
+Die ganze Datei wird per `mmap` eingebunden; ein dauerhafter Index-Thread scannt mit `memchr` und hängt an den Index an.
+
+- **Indexgranularität: ein `u64` pro 64 Zeilen**. Zeile *n* liest `starts[n/64]` und läuft höchstens 63 Zeilenumbrüche weiter; 1 GB / 6,5 Mio. Zeilen belegen **0,78 MB** statt 52 MB.
+- Der Indexer veröffentlicht alle 1 MiB `starts`/`total_lines`/Level-Zähler unter einem Mutex, sodass bereits indizierte Bereiche scrollbar sind.
+- Derselbe Durchlauf klassifiziert das Level aus den ersten 160 Bytes und summiert die Zähler für die Chips.
+- **Wachstum**: `set_data` richtet den Thread auf ein neues Mapping; die unvollendete letzte Zeile wird zurückgerollt, damit keine doppelten Zeilennummern entstehen. **Kürzen/Rotation** setzt den Index zurück.
+- Kodierung wird einmal aus 64 KiB bestimmt: **BOM** → **NUL-Dichte UTF-16** → **UTF-8-Prüfung** (wenige defekte Bytes toleriert) → **`chardetng`** → **UTF-8 lossy**. Dekodiert wird pro sichtbarer Zeile (`Cow<str>`).
+- Die **Kodierungsauswahl** überschreibt die Schätzung; Neu-Dekodieren ist billig, da der Index Byte-Offsets speichert. Nur bei anderer Zeilenumbruchbreite (UTF-16 ↔ Rest) wird neu indexiert.
+
+### Rendering (`src/render.rs`, `src/main.rs`)
+
+`ScrollArea::show_rows` liefert nur den sichtbaren Bereich. Jede Zeile wird aus dem mmap geschnitten, dekodiert, hervorgehoben und als ein `LayoutJob` gezeichnet.
+
+- Galleys liegen in einem 512-Zeilen-FIFO, Schlüssel `(cache epoch, line)`; Regeln/Datei/Ergebnis ändern die Epoche.
+- Zeilen über **8 KiB** werden mit `… (+N bytes not shown)` gekürzt, damit eine pathologische Zeile kein Frame blockiert.
+- Feste Zeilenhöhe (Schriftzeilenhöhe + 3) ermöglicht exaktes virtuelles Scrollen.
+
+### Suche (`src/search.rs`)
+
+Ein abbrechbarer Thread pro Anfrage:
+
+- Zeilenlauf per `memchr` (keine Allokation pro Zeile)
+- Literal, Groß-/Kleinschreibung beachtend: `memchr::memmem` (SIMD)
+- Literal, ignoriert: `memchr2` + `eq_ignore_ascii_case`
+- Regex: `regex::bytes` mit `case_insensitive`, damit ungültiges UTF-8 (GBK) nicht abbricht
+- Fortschritt und Abbruchprüfung alle 1 MiB
+- Derselbe Lauf baut die Liste für die Level-Chips, sodass „nur Treffer“ + Level-Filter ein Scan sind
+
+Tail-Folgen nutzt `notify`; bei Änderung wird neu gemappt und ab dem letzten Offset weiterindiziert. Suchen werden bei Anhängen **nicht** automatisch wiederholt (Status: „Datei gewachsen — Ergebnis veraltet“).
+
+### Internationalisierung (`src/i18n.rs`, `locales/`)
+
+`rust-i18n` bettet `locales/*.yml` zur Compile-Zeit ein (`i18n!("locales")`, `fallback = "en"`). Beim Start wird ein `locales/`-Ordner neben der EXE darüber geladen.
+
+- Alle UI-Strings laufen über `i18n::tr("key")` / `tr_args`; Schlüssel sind die IDs.
+- Platzhalter sind benannt (`{count}`, `{path}`), es gibt keine String-Verkettung.
+- Reihenfolge: Laufzeit-Override aktive Sprache → Laufzeit-`en` → eingebettete Sprache → eingebettetes `en`.
+- Sprachauflösung: Einstellung → `sys-locale` → `en` (`zh-Hant-TW` → `zh-TW`).
+- `--lang en-XA` ist eine Pseudo-Sprache: jeder String wird `[!!key!!]` und zeigt Hartkodiertes.
+
+### Schriften (`src/fonts.rs`, `assets/fonts/`)
+
+Noto Sans Mono CJK SC Regular (OFL 1.1) wird per `include_bytes!` eingebettet und als erste Schrift für Monospace und Proportional registriert; egui-Schriften bleiben als Fallback. Eine Monospace-Schrift für alles hält Spalten bei gemischten Schriftsystemen ausgerichtet. Kosten: ca. 15,6 MB der EXE.
+
+## Leistung
+
+Entwicklungsrechner: **i7-13700, 64 GB RAM, Windows, NVMe**. Datei: 1.073.741.824 Bytes, **6.520.152 Zeilen**.
+
+| Metrik | Ziel | Gemessen (Median) | Ergebnis |
+|---|---|---|---|
+| Kaltstart → erstes interaktives Bild | < 1,5 s | **0,115 s** | bestanden |
+| Vollständiger Index von 1 GB | < 6 s | **0,44 s** | bestanden |
+| Literalsuche 1 GB (`ERROR`) | < 3 s | **0,64 s** (990.028 Treffer) | bestanden |
+| Regexsuche 1 GB | Fortschritt + abbrechbar | **0,28 s** (1.392.360 Treffer) | bestanden |
+| Spitzenspeicher | < 400 MB | **49 MB privater Commit** (Working Set enthält mmap) | siehe Hinweis |
+| 10.000 Zeilen scrollen | kein sichtbares Stocken | p50 **6,98 ms**, p95 **7,3 ms**, max. **13,9 ms** | bestanden |
+| Release-Programm | ≤ 30 MB | **24,1 MB** (davon 16,0 MB Schrift) | bestanden |
+
+Speicherhinweis: Das Working Set enthält alle berührten mmap-Seiten, daher zeigt eine 1-GB-Datei ca. 1.063 MB „RSS“ — das ist rückgewinnbarer Page-Cache. Der Wert für „< 400 MB“ ist der private Commit: **ca. 50 MB**.
+
+```sh
+python scripts/gen_log.py --size 1GB --out D:/tmp/logsight-bench.log
+./target/release/logsight.exe --bench D:/tmp/logsight-bench.log
+rm D:/tmp/logsight-bench.log
+```
+
+## Tests
+
+`cargo test` prüft Index (CRLF, letzte Zeile, leere Datei, sehr lange Zeile, 64-Zeilen-Grenzen), Kodierungen (UTF-8/UTF-16/GBK/Big5/Shift_JIS/Windows-1252, ungültige Bytes, an Zeilengrenze geteilte Zeichen), i18n (Schlüssel-/Platzhaltergleichheit, Pseudo-Sprache, Fallback), Suche (Literal/Regex/Groß-Klein/Abbruch/Fortschritt), Level-Klassifikation und Schrift-Glyphen.
+
+## Sprache hinzufügen
+
+1. `locales/en.yml` nach `locales/<tag>.yml` kopieren (BCP 47: `de`, `pt-BR`, `zh-TW` …). `_version: 1` und Schlüssel bleiben, nur Werte übersetzen.
+2. Alle `{placeholder}` aus dem Englischen beibehalten (gleicher Name, beliebige Position).
+3. In `locales/` neu bauen oder neben die EXE legen und in der Kopfzeile wählen.
+4. `cargo test --test i18n` ausführen. Details in [CONTRIBUTING.md](CONTRIBUTING.md).
+
+## Bekannte Einschränkungen
+
+- **Kein horizontales Scrollen.** Breitere Zeilen werden abgeschnitten (lange Zeilen bei 8 KiB).
+- Kein Minimap, kein Bearbeiten, kein Zeilenumbruch.
+- Tail-Folgen wiederholt keine aktive Suche (Ergebnis wird als veraltet markiert).
+- `bold` wird als hellere Farbe dargestellt (eingebettete Schrift hat keinen fetten Schnitt).
+- Level-Erkennung nur in den ersten 160 Bytes einer Zeile.
+- Kodierungserkennung ist heuristisch; eine GBK-Datei mit zufällig gültigem UTF-8 wird als UTF-8 angezeigt.
+- Bei UTF-16/GBK/Big5/Shift_JIS sucht die Suche in Rohbytes, die Hervorhebung nutzt dekodiertes UTF-8; CJK-Treffer können zeilenweise gemeldet, aber nicht an der exakten Byteposition markiert werden.
+- Eingebettet ist nur Noto Sans Mono CJK SC. Arabisch/Hebräisch haben Glyphen, aber **keine Bidi-Umsortierung**; Thai/Devanagari können fehlen.
+- Etwa zwei Drittel der EXE sind die eingebettete CJK-Schrift.
+- Die mmap-Datei zählt zum Working Set des Prozesses.
+- Release-Builds verwenden `panic = "abort"`.

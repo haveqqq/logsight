@@ -1,0 +1,240 @@
+<p align="center">
+  <img src="assets/logo.svg" width="96" height="96" alt="LogSight logo">
+</p>
+
+<h1 align="center">LogSight</h1>
+
+<p align="center">
+  針對 1 GB 以上日誌的極速唯讀檢視器 —— Rust + egui，單一執行檔。
+</p>
+
+<p align="center">
+  <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-blue"></a>
+  <a href="https://github.com/haveqqq/logsight/releases"><img alt="Platform" src="https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-lightgrey"></a>
+  <img alt="Rust" src="https://img.shields.io/badge/rust-1.88%2B-orange">
+</p>
+
+<p align="center">
+  <a href="README.md">简体中文</a> | <a href="README.en.md">English</a> | 繁體中文 | <a href="README.ja.md">日本語</a> | <a href="README.ko.md">한국어</a> | <a href="README.de.md">Deutsch</a>
+</p>
+
+> 社群翻譯：本文件由專案作者翻譯，歡迎母語者修正。
+
+它只取了 EmEditor 這類工具中「大檔案 + 日誌著色」的那一半——它是檢視器，不是編輯器。
+
+- **mmap 開啟** —— 檔案從不讀進記憶體；首幀約 0.3–0.5 秒出現
+- **稀疏行索引** 在背景建立，建立期間已經可以捲動
+- 只解碼、著色、排版可見行（galley 快取，不重複排版）
+- 等級過濾（含計數）、字面/正規表示式搜尋、「僅符合行」、跟隨尾部
+- 內建 syslog / logback / Python / JSONL 高亮，可用 `logsight.toml` 追加規則
+- 單一執行檔，無執行階段相依
+- **英文 / 簡體中文 / 繁體中文介面** —— 即時切換，預設跟隨系統語言，可從 exe 旁的 `locales/` 目錄載入社群翻譯（無需重新編譯）
+- **內建 Noto Sans Mono CJK SC**（OFL 1.1）：拉丁、西里爾、中文、日文、韓文日誌都不會出現方塊，且保持等寬欄位對齊
+- 編碼自動辨識，也可手動覆寫：UTF-8、UTF-16LE/BE、GBK、Big5、Shift_JIS、Windows-1252；非法位元組替換為 `U+FFFD`，不會遺失整行
+
+## 建置
+
+```sh
+cargo build --release
+./target/release/logsight.exe            # Windows
+./target/release/logsight                # macOS / Linux
+```
+
+產物：`target/release/logsight.exe`（約 24 MB，其中約 16 MB 是內嵌的中日韓字型）。
+需要 Rust 1.95+（edition 2021）。Windows 是主要目標平台；除 RSS 讀取外沒有 Windows 專屬邏輯，
+Linux 有回退實作，其它平台顯示 "n/a"。
+
+## 執行
+
+```sh
+logsight big.log                       # 開啟檢視器
+logsight --toml rules.toml big.log     # 追加高亮規則
+logsight --lang zh-CN big.log          # 強制介面語言（auto | en | zh-CN | en-XA）
+logsight --follow app.log              # 以跟隨尾部模式啟動
+logsight --bench big.log               # 無介面基準（索引/搜尋/記憶體）
+logsight --bench-window big.log        # 量測真實冷啟動，列印後結束
+logsight --bench-scroll big.log        # 捲動 10 000 行，列印每幀耗時後結束
+```
+
+也可以把檔案拖進視窗，或點擊 **開啟**。
+
+`logsight.toml` 會先找 exe 同目錄，再找目前目錄（可用 `--toml` 覆寫）；範例見 `logsight.toml.example`。
+
+## 介面語言
+
+| | |
+|---|---|
+| 已內建 | 英文（`en`）、簡體中文（`zh-CN`）、繁體中文（`zh-TW`）、日本語（`ja`）、한국어（`ko`）、Deutsch（`de`） |
+| 設定方式 | `logsight.toml` 的 `language`、命令列 `--lang`，或頂欄的**語言**下拉（立即生效，無需重啟） |
+| `auto` | 跟隨作業系統介面語言（`sys-locale`），找不到則回退 `en` |
+| 額外語言 | 把 `de.yml`（或 `.yaml` / `.json` / `.toml`）放進 exe 旁的 `locales/`；它會按鍵覆寫內建詞條，未提供的鍵回退英文 |
+
+日誌內容永遠不翻譯——只翻譯介面。
+
+想看還有哪些字串沒抽出來，用 `--lang en-XA` 執行：所有已翻譯的標籤會變成 `[!!key!!]`，
+仍然顯示英文的就是漏掉的硬編碼。
+
+## 介面
+
+| 區域 | 內容 |
+|------|------|
+| 頂欄 | 開啟 · 檔案名 + 大小 · 搜尋框 · `Aa`（大小寫） · `.*`（正規表示式） · 僅符合 · 跟隨 · 重載規則 · **語言** · **編碼** |
+| 過濾條 | `全部` + `ERROR / WARN / INFO / DEBUG / TRACE / OTHER` 晶片（含行數）、規則錯誤、提示 |
+| 主區域 | 行號 + 虛擬捲動；等級著色；時間戳灰色；JSON 鍵/字串/數字著色；ERROR 行深紅底、左側紅條 |
+| 狀態列 | 目前行 / 可見行 · 編碼 + `自動辨識`/`手動` · 索引進度或耗時 · 符合數 + 掃描耗時 · 工作集 / 私有記憶體 |
+
+快速鍵：`Ctrl+O` 開啟 · `Ctrl+F` 聚焦搜尋 · `Ctrl+R` 重載規則 · `Esc` 清除搜尋。
+捲動、`PageUp/PageDown`、`Home/End` 依慣例運作。
+
+在搜尋框輸入會立即觸發全檔案掃描（無防抖）；掃描期間狀態列顯示進度，結果會替換上一次結果
+（上一次掃描被取消）。關閉**僅符合行**時，符合行留在原位，命中處就地高亮。
+
+## 設定
+
+```toml
+# logsight.toml — 設定與高亮規則共用一個檔案
+language = "auto"        # auto | en | zh-CN | zh-TW | locales/ 裡的任意語言
+
+# 使用者規則先於內建規則套用，因此會覆寫內建規則
+[[rules]]
+name = "level"
+pattern = '\b(ERROR|FATAL)\b'
+color = "#ff6b81"
+bold = true
+
+[[rules]]
+name = "tenant"
+pattern = '\btenant=[a-z0-9-]+'
+color = "#7fd1ff"
+italic = true
+enabled = false          # 選用，預設 true
+```
+
+支援的鍵：`name`、`pattern`（正規表示式）、`color`（`#rrggbb` / `#rgb` / `#rrggbbaa`）、
+`bold`、`italic`、`background`、`enabled`。
+TOML 損壞、顏色非法或正規表示式無效時，過濾條會顯示紅色提示——內建規則繼續運作，不會崩潰。
+內建規則涵蓋 ISO/syslog/方括號時間戳、等級關鍵字、JSON 鍵/字串/數字、UUID、IP、
+Java 執行緒+logger 名、Python 堆疊框架與引號字串。
+
+## 設計
+
+### 開啟與索引（`src/file.rs`）
+
+對整個檔案做 `mmap`（空檔案用空切片處理），隨後一個長期存活的索引執行緒用 `memchr` 掃描映射並追加索引。
+
+- **索引粒度：每 64 行一個 `u64`**（`LINES_PER_BLOCK`）。定位第 *n* 行時讀取 `starts[n/64]`，
+  然後最多走 63 個換行；1 GB / 650 萬行的索引只佔 **0.78 MB**，而不是逐行索引的 52 MB。
+- 索引執行緒每 1 MiB 在同一個互斥鎖下發布 `starts`/`total_lines`/各等級計數，UI 可以捲動任何已索引區域。
+- 同一趟掃描會從每行前 160 位元組判斷等級並累計計數，供過濾晶片顯示。
+- **檔案成長**：透過 `set_data` 把執行緒指向新的映射；索引新尾部之前會回滾上一次未終結的最後一行，
+  因此成長中的檔案不會出現重複行號。**截斷/輪轉**會重置索引。
+- 編碼只從 64 KiB 樣本判斷一次：**BOM** → **NUL 密度 UTF-16** → **UTF-8 整行校驗**（容忍少量壞位元組）
+  → **`chardetng`**（GBK/GB18030、Big5、Shift_JIS、Latin-1 等）→ 最後回退 **UTF-8 lossy**。
+  解碼按可見行進行（`Cow<str>`），從不整檔案解碼。
+- **編碼下拉**可覆寫目前檔案的猜測；重新解碼幾乎無成本，因為索引存的是位元組偏移；
+  只有換行寬度變化（UTF-16 ↔ 其它）才會讓行邊界失效並重建索引。
+
+### 渲染（`src/render.rs`、`src/main.rs`）
+
+`ScrollArea::show_rows` 只給出可見行範圍。對每一行，從 mmap 切片、解碼、跑高亮規則，
+生成單一 `LayoutJob`（行號槽 + 樣式化片段 + 搜尋命中底色 + 截斷提示），再繪製 galley。
+
+- Galley 快取在 512 行 FIFO 中，鍵為 `(cache epoch, line)`；規則、檔案或結果集變化時 epoch 遞增。
+  來回捲動不會重新排版。
+- 超過 **8 KiB** 的行在顯示時截斷，並附 `… (+N bytes not shown)` 提示，避免單一病態長行卡住一幀。
+- 行高固定（`字型行高 + 3`），這是虛擬捲動能精確運作的前提。
+
+### 搜尋（`src/search.rs`）
+
+每個查詢一個可取消的掃描執行緒：
+
+- 用 `memchr` 行走換行（不按行配置，不為整個檔案建 `String`）
+- 字面、區分大小寫：`memchr::memmem`（SIMD）
+- 字面、忽略大小寫：對首位元組做 ASCII 折疊後用 `memchr2` + `eq_ignore_ascii_case`
+- 正規表示式：`regex::bytes` + `case_insensitive`，因此非法 UTF-8（GBK）不會中斷掃描
+- 進度按 1 MiB 發布，同一間隔輪詢取消旗標
+- 同一趟掃描順便建立等級晶片所需的可見行清單，所以「僅符合」+ 等級過濾只掃一次
+
+跟隨尾部使用 `notify`；收到修改事件後重新映射檔案，索引執行緒從上次偏移繼續。
+追加內容時**不會**自動重跑搜尋（狀態列顯示「檔案已成長——結果已過期」）。
+
+### 國際化（`src/i18n.rs`、`locales/`）
+
+`rust-i18n` 在編譯期嵌入 `locales/en.yml`、`locales/zh-CN.yml` 等（`i18n!("locales")`、
+`fallback = "en"`），因此二進位檔始終帶完整詞條。啟動時還會載入 exe 旁的 `locales/` 目錄。
+
+- 所有使用者可見文案都走 `i18n::tr("key")` 或 `i18n::tr_args("key", &[("name", value)])`
+- 佔位符具名（`{count}`、`{path}`），按名稱替換；UI 中沒有任何字串拼接
+- 查找順序：目前語言的執行階段覆寫 → `en` 覆寫 → 內嵌目前語言 → 內嵌 `en`
+- 語言解析順序：`language` 設定 → `sys-locale` 系統語言 → `en`；地區標籤按主標籤匹配（`zh-Hant-TW` → `zh-TW`）
+- `--lang en-XA` 是偽語言：所有字串變成 `[!!key!!]`，用來暴露仍然硬編碼的標籤
+
+### 字型（`src/fonts.rs`、`assets/fonts/`）
+
+Noto Sans Mono CJK SC Regular（OFL 1.1，`assets/fonts/LICENSE`）用 `include_bytes!` 嵌入，
+並註冊為等寬與比例兩個家族的首選字型，egui 內建字型留在其後作為回退。
+所有文字共用一套等寬字型，中日韓、西里爾、拉丁日誌都保持同一格寬。
+
+代價：字型約佔執行檔 15.6 MB。
+
+## 效能
+
+開發機：**i7-13700、64 GB 記憶體、Windows、NVMe**。
+檔案：`scripts/gen_log.py --size 1GB` → 1,073,741,824 位元組，**6,520,152 行**。
+
+| # | 指標 | 目標 | 實測（3 次中位數） | 結果 |
+|---|------|------|--------------------|------|
+| 1 | 冷啟動 → 首幀可互動 | < 1.5 s | **0.115 s** | 通過 |
+| 2 | 1 GB 全量索引 | < 6 s | **0.44 s** | 通過 |
+| 3 | 1 GB 字面搜尋（`ERROR`） | < 3 s | **0.64 s** → 990,028 命中 | 通過 |
+| 3b | 1 GB 正規表示式搜尋 | 有進度、可取消 | **0.28 s** → 1,392,360 命中 | 通過 |
+| 4 | 峰值記憶體 | < 400 MB | **私有提交 49 MB**；工作集 1,063 MB（含 mmap 檔案） | 見說明 |
+| 5 | 捲動 10 000 行 | 無明顯卡頓 | p50 **6.98 ms**、p95 **7.3 ms**、最大 **13.9 ms** | 通過 |
+| 6 | release 執行檔 | ≤ 30 MB | **24.1 MB**（其中 16.0 MB 為字型） | 通過 |
+
+記憶體說明：工作集包含所有被觸碰過的 mmap 頁，因此 1 GB 檔案在索引+搜尋後顯示約 1,063 MB 的
+「RSS」——那些是可回收的頁快取，不是應用程式配置。對應「< 400 MB」意圖的數字是私有提交：**約 50 MB**。
+
+數字產生方式：
+
+```sh
+python scripts/gen_log.py --size 1GB --out D:/tmp/logsight-bench.log
+./target/release/logsight.exe --bench D:/tmp/logsight-bench.log
+./target/release/logsight.exe --bench-window D:/tmp/logsight-bench.log
+./target/release/logsight.exe --bench-scroll D:/tmp/logsight-bench.log
+rm D:/tmp/logsight-bench.log
+```
+
+## 測試
+
+```sh
+cargo test
+```
+
+涵蓋：索引偏移與行號、CRLF、最後一行無換行、空檔案、超長單行、64 行區塊邊界；
+UTF-8/UTF-16/GBK/Big5/Shift_JIS/Windows-1252 偵測與解碼；非法位元組 → `U+FFFD`；
+i18n 鍵與佔位符對齊、偽語言、語言解析順序；字面/正規表示式搜尋、取消、進度；
+等級分類；字型包含中日韓/西里爾/拉丁字形。
+
+## 新增語言
+
+1. 複製 `locales/en.yml` 為 `locales/<tag>.yml`（BCP 47：`de`、`pt-BR`、`zh-TW`……）。
+   保留 `_version: 1` 與鍵名，只翻譯值。
+2. 保留英文值裡的每個 `{placeholder}`——名稱相同，位置隨意。
+3. 把檔案放進 `locales/` 重新編譯，或放進 `logsight.exe` 旁的 `locales/` 並在頂欄選擇語言。
+4. 執行 `cargo test --test i18n`。完整流程見 [CONTRIBUTING.md](CONTRIBUTING.md)。
+
+## 已知限制
+
+- **沒有水平捲動**；寬於視窗的行會被裁切（長行截斷於 8 KiB）。
+- **沒有 minimap、沒有編輯、不自動換行**。
+- 跟隨尾部不會自動重跑目前搜尋/過濾；狀態列會把結果標記為過期。
+- `bold` 用提亮顏色表現，而不是更粗的字形。
+- 等級分類只看每行前 160 位元組。
+- 編碼辨識是啟發式：位元組恰好是合法 UTF-8 的 GBK 檔案會被當作 UTF-8；很短的樣本可能有歧義。
+- 對 UTF-16/GBK/Big5/Shift_JIS 檔案，行內搜尋高亮作用於解碼後的 UTF-8 文字，而搜尋本身掃描原始位元組；
+  中文命中可能被回報在某行，但不會在精確位元組偏移處高亮。
+- 內建字型只有 Noto Sans Mono CJK SC；阿拉伯/希伯來文字有字形但**沒有雙向重排**；泰語/天城文可能缺字形。
+- 可執行檔三分之二是內嵌中日韓字型。
+- mmap 的檔案會計入行程工作集。
+- release 建置使用 `panic = "abort"`。
