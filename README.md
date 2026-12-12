@@ -13,6 +13,10 @@
   <a href="https://github.com/haveqqq/logsight/releases"><img alt="Platform" src="https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-lightgrey"></a>
   <img alt="Rust" src="https://img.shields.io/badge/rust-1.88%2B-orange">
 </p>
+
+<p align="center">
+  English | <a href="README.zh-CN.md">简体中文</a>
+</p>
 It borrows only the "big file + log colouring" half of something like EmEditor — it is a
 viewer, not an editor.
 
