@@ -1,0 +1,75 @@
+LogSight v1 — verification record
+date: 2026-12-12 16:46
+machine: Intel i7-13700, 64 GB RAM, Windows, NVMe
+toolchain: rustc 1.95.0 (59807616e 2026-04-14) / cargo 1.95.0 (f2d3ce0bd 2026-03-21)
+
+== generated benchmark file ==
+scripts/gen_log.py --size 1GB -> 1073741824 bytes (1.00 GiB)
+
+== logsight --bench (3 runs) ==
+LogSight bench
+  file            D:/tmp/logsight-bench.log
+  size            1024.0 MB
+  encoding        UTF-8
+  lines           6520152
+  open (mmap)     0.2 ms
+  index complete  824.0 ms  (101878 block offsets, 0.78 MB)
+  first screen    20.8 ms  (60 rows decoded+highlighted+laid out, headless)
+  index check     101877 blocks x 64 lines verified, 0 mismatches
+  literal search  1029.1 ms  "ERROR" -> 990028 hits
+  regex search    479.1 ms  "\b(ERROR|WARN)\b" -> 1392360 hits
+  working set     1056.7 MB after index, 1062.1 MB peak (includes mmap'd file pages)
+  private commit  48.8 MB peak (the app's own allocations)
+
+LogSight bench
+  file            D:/tmp/logsight-bench.log
+  size            1024.0 MB
+  encoding        UTF-8
+  lines           6520152
+  open (mmap)     0.2 ms
+  index complete  798.7 ms  (101878 block offsets, 0.78 MB)
+  first screen    14.7 ms  (60 rows decoded+highlighted+laid out, headless)
+  index check     101877 blocks x 64 lines verified, 0 mismatches
+  literal search  1052.1 ms  "ERROR" -> 990028 hits
+  regex search    460.6 ms  "\b(ERROR|WARN)\b" -> 1392360 hits
+  working set     1056.6 MB after index, 1062.0 MB peak (includes mmap'd file pages)
+  private commit  48.7 MB peak (the app's own allocations)
+
+LogSight bench
+  file            D:/tmp/logsight-bench.log
+  size            1024.0 MB
+  encoding        UTF-8
+  lines           6520152
+  open (mmap)     0.3 ms
+  index complete  852.9 ms  (101878 block offsets, 0.78 MB)
+  first screen    15.9 ms  (60 rows decoded+highlighted+laid out, headless)
+  index check     101877 blocks x 64 lines verified, 0 mismatches
+  literal search  1038.8 ms  "ERROR" -> 990028 hits
+  regex search    526.2 ms  "\b(ERROR|WARN)\b" -> 1392360 hits
+  working set     1057.5 MB after index, 1062.9 MB peak (includes mmap'd file pages)
+  private commit  49.7 MB peak (the app's own allocations)
+
+== logsight --bench-window (3 runs, real window) ==
+FIRST_FRAME_MS=194.3
+FIRST_FRAME_MS=322.4
+FIRST_FRAME_MS=259.6
+
+== logsight --bench-scroll (2 runs, 10 000 rows) ==
+SCROLL_BENCH rows=10000 frames=250 total_ms=2091 p50_ms=6.96 p95_ms=8.22 max_ms=14.33 rows_per_s=4782
+SCROLL_BENCH rows=10000 frames=250 total_ms=2114 p50_ms=7.02 p95_ms=11.84 max_ms=15.44 rows_per_s=4730
+
+== cargo test ==
+running 25 tests
+test result: ok. 25 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.13s
+running 0 tests
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+running 7 tests
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+running 10 tests
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.09s
+running 5 tests
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+running 10 tests
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.08s
+running 0 tests
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s

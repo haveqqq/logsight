@@ -1,0 +1,30 @@
+# Example LogSight highlight rules.
+#
+# Copy to `logsight.toml` next to the exe (or into the working directory), or
+# pass it with `--toml`. User rules are applied *before* the built-in ones, so
+# they win on overlapping text. Any parse/regex/colour error is reported in the
+# filter bar of the UI; built-in rules keep working.
+
+[[rules]]
+name = "level"
+pattern = '\b(ERROR|FATAL)\b'
+color = "#ff6b81"
+bold = true
+
+[[rules]]
+name = "tenant"
+pattern = '\btenant=[a-z0-9-]+'
+color = "#7fd1ff"
+
+[[rules]]
+name = "slow-requests"
+pattern = '\bdur=(?:[1-9]\d{3,})ms\b'
+color = "#ffd166"
+background = "#3a2f12"
+
+# Rules can be disabled without deleting them.
+[[rules]]
+name = "trace-id"
+pattern = '\b[0-9a-f]{16}\b'
+color = "#8ab4f8"
+enabled = false
