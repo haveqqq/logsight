@@ -26,6 +26,11 @@ ui.stale: "파일이 커짐 — 결과가 오래됨"
 ui.follow_new: "새 로그 {count}개 ↓"
 ui.follow_new_tip: "최신 줄로 이동해 계속 따라가기"
 
+detail.title: "{line}번째 줄"
+detail.size: "{bytes} 바이트 · {chars} 자"
+detail.copy: "복사"
+detail.close: "닫기"
+
 status.line: "행 {line} / {total}"
 status.shown: "({count}행 표시)"
 status.indexed: "인덱스 {ms} ms"
@@ -56,5 +61,6 @@ notice.encoding: "인코딩을 {encoding}(으)로 설정({mode})"
 notice.language: "언어를 {language}(으)로 설정"
 notice.settings_failed: "설정 저장 실패: {error}"
 notice.truncated: "파일이 잘렸거나 로테이션되었습니다 — 인덱스를 다시 만들었습니다"
+notice.copied: "줄을 클립보드에 복사했습니다"
 
 view.truncated: "  … (+{bytes} 바이트 미표시)"

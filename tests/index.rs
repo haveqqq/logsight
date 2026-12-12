@@ -165,3 +165,42 @@ fn block_offsets_stay_aligned_across_publish_boundaries() {
     drop(src);
     let _ = std::fs::remove_file(path);
 }
+
+#[test]
+fn max_line_len_is_the_longest_line_in_bytes() {
+    let longest = "w".repeat(500);
+    let body = format!("{}\n{}\n{}\n", "a".repeat(40), longest, "c");
+    let (src, idx, path) = index(body.as_bytes(), "maxlen.log");
+    assert_eq!(idx.max_line_len, 500, "longest line, terminator excluded");
+    drop(src);
+    let _ = std::fs::remove_file(path);
+}
+
+#[test]
+fn max_line_len_counts_a_trailing_line_without_newline() {
+    let (src, idx, path) = index(b"12345\n1234567890", "maxlen-partial.log");
+    assert_eq!(idx.total_lines, 2);
+    assert_eq!(idx.max_line_len, 10);
+    drop(src);
+    let _ = std::fs::remove_file(path);
+}
+
+#[test]
+fn max_line_len_grows_with_the_index_and_survives_publishes() {
+    // Crosses the 1 MB publish boundary; the value must be published too, not
+    // only kept in the scanner's local state.
+    let mut s = String::with_capacity(2 * 1024 * 1024);
+    let mut longest = 0usize;
+    for i in 0..60_000usize {
+        let pad = i % 700;
+        let line = format!("line-{i:06}-{}", "p".repeat(pad));
+        longest = longest.max(line.len());
+        s.push_str(&line);
+        s.push('\n');
+    }
+    assert!(s.len() > 1024 * 1024, "needs to cross a publish boundary");
+    let (src, idx, path) = index(s.as_bytes(), "maxlen-big.log");
+    assert_eq!(idx.max_line_len, longest);
+    drop(src);
+    let _ = std::fs::remove_file(path);
+}

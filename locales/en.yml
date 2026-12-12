@@ -26,6 +26,11 @@ ui.stale: "file grew — results stale"
 ui.follow_new: "{count} new lines ↓"
 ui.follow_new_tip: "jump to the newest lines and keep following"
 
+detail.title: "line {line}"
+detail.size: "{bytes} bytes · {chars} chars"
+detail.copy: "copy"
+detail.close: "close"
+
 status.line: "line {line} / {total}"
 status.shown: "({count} shown)"
 status.indexed: "indexed in {ms} ms"
@@ -56,5 +61,6 @@ notice.encoding: "encoding set to {encoding} ({mode})"
 notice.language: "language set to {language}"
 notice.settings_failed: "cannot save settings: {error}"
 notice.truncated: "file truncated or rotated — index reset"
+notice.copied: "line copied to the clipboard"
 
 view.truncated: "  … (+{bytes} bytes not shown)"

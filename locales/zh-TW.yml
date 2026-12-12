@@ -26,6 +26,11 @@ ui.stale: "檔案已成長 — 結果已過期"
 ui.follow_new: "{count} 條新日誌 ↓"
 ui.follow_new_tip: "跳到最新日誌並繼續跟隨"
 
+detail.title: "第 {line} 行"
+detail.size: "{bytes} 位元組 · {chars} 字元"
+detail.copy: "複製"
+detail.close: "關閉"
+
 status.line: "行 {line} / {total}"
 status.shown: "（顯示 {count} 行）"
 status.indexed: "索引完成 {ms} ms"
@@ -56,5 +61,6 @@ notice.encoding: "編碼已設為 {encoding}（{mode}）"
 notice.language: "語言已設為 {language}"
 notice.settings_failed: "無法儲存設定：{error}"
 notice.truncated: "檔案已截斷或輪轉，索引已重置"
+notice.copied: "已複製整行到剪貼簿"
 
 view.truncated: "  …（+{bytes} 位元組未顯示）"

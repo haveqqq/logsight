@@ -377,6 +377,15 @@ pub struct LineIndex {
     /// Offset of a trailing line without a terminator; rolled back when the
     /// file grows so the line is not counted twice.
     pub partial_start: Option<u64>,
+    /// Longest line seen so far, in bytes, terminator excluded. Published with
+    /// the index so the UI can size the horizontal scroll range without
+    /// measuring every line again.
+    ///
+    /// It only ever grows: rolling back a trailing partial line leaves the
+    /// value as an upper bound, and an overestimated scroll range is harmless
+    /// (a few empty pixels on the right), whereas recomputing the maximum after
+    /// every rollback would mean a second pass over the file.
+    pub max_line_len: usize,
 }
 
 impl Default for LineIndex {
@@ -389,6 +398,7 @@ impl Default for LineIndex {
             elapsed_ms: 0,
             counts: Counts::default(),
             partial_start: None,
+            max_line_len: 0,
         }
     }
 }
@@ -561,9 +571,9 @@ pub fn index_range(
     let nl_w = enc.nl_width();
     let end = (end as usize).min(data.len());
     let mut pos = start as usize;
-    let (mut total, mut partial) = {
+    let (mut total, mut partial, mut max_len) = {
         let g = idx.lock().unwrap();
-        (g.total_lines, g.partial_start)
+        (g.total_lines, g.partial_start, g.max_line_len)
     };
     // Block start offsets discovered since the last publish. `total` is the
     // absolute line counter (already published + pending), which keeps the
@@ -588,6 +598,7 @@ pub fn index_range(
             }
             g.scanned = pos as u64;
             g.partial_start = partial;
+            g.max_line_len = max_len;
         }};
     }
 
@@ -611,6 +622,7 @@ pub fn index_range(
         }
         let probe_end = line_end.min(line_start + levels::SCAN_LIMIT);
         pending_counts.add(levels::classify(&data[line_start..probe_end]));
+        max_len = max_len.max(line_end - line_start);
         total += 1;
         // `line_end == end` can only happen when no terminator was found, i.e.
         // this is a trailing line that the file may still be writing to.
