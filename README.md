@@ -141,12 +141,12 @@ File: `scripts/gen_log.py --size 1GB` → 1,073,741,824 bytes, **6,520,152 lines
 
 | # | Metric | Target | Measured (median of 3) | Result |
 |---|--------|--------|------------------------|--------|
-| 1 | cold start → first interactive frame (real window) | < 1.5 s | **0.12–0.15 s** warm; 0.47 s on the first launch right after the build | pass |
+| 1 | cold start → first interactive frame (real window) | < 1.5 s | **0.12–0.32 s** warm; 0.47 s on the first launch right after the build | pass |
 | 2 | full index of 1 GB | < 6 s | **0.71 s** (0.65–0.89 s) | pass |
-| 3 | literal search, 1 GB (`ERROR`, case-insensitive) | < 3 s | **0.94 s** (0.90–1.08 s) → 990 028 hits | pass |
-| 3b | regex search, 1 GB (`\b(ERROR\|WARN)\b`) | progress + cancellable | **0.43 s** (0.39–0.48 s) → 1 392 360 hits | pass |
+| 3 | literal search, 1 GB (`ERROR`, case-insensitive) | < 3 s | **0.94 s** (0.83–1.08 s) → 990 028 hits | pass |
+| 3b | regex search, 1 GB (`\b(ERROR\|WARN)\b`) | progress + cancellable | **0.43 s** (0.38–0.53 s) → 1 392 360 hits | pass |
 | 4 | peak memory | < 400 MB | **50 MB private commit** (app allocations); 1 063 MB working set, of which ~1 024 MB is the mmap'd file | see note |
-| 5 | scrolling 10 000 rows | no visible stutter | p50 **6.9 ms**, p95 **8.2 ms**, max **13.9 ms** per frame; 250/250 frames under 16.7 ms (60 fps) | pass |
+| 5 | scrolling 10 000 rows | no visible stutter | p50 **7.0 ms**, p95 **8–12 ms**, max **15.4 ms** per frame; 250/250 frames under 16.7 ms (60 fps) | pass |
 
 Extras printed by `--bench`:
 
@@ -183,6 +183,7 @@ rm D:/tmp/logsight-bench.log
 painted frame, then closes. `--bench-scroll` drives a synthetic scroll through 10 000 rows at
 40 rows/frame inside a real window and prints per-frame deltas — that path exercises exactly what a
 user does: new rows appear, get decoded, highlighted, laid out once, then come from the galley cache.
+The raw output of every run quoted above is in [`docs/bench.txt`](docs/bench.txt).
 
 ## Tests
 
