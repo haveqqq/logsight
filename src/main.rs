@@ -13,7 +13,8 @@ use std::time::{Duration, Instant};
 use clap::Parser;
 use eframe::egui;
 
-use logsight::file::{self, Encoding, Indexer, LineIndex, Source};
+use logsight::file::{self, Encoding, Indexer, LineIndex, Refresh, Source};
+use logsight::follow::FollowState;
 use logsight::highlight::RuleSet;
 use logsight::levels::{self, Level, COUNT};
 use logsight::render::{self, palette, RowCache, RowSpec};
@@ -417,8 +418,15 @@ struct ScrollBench {
     t0: Instant,
 }
 
+/// A writer can fire notify events every millisecond. Re-map the file and
+/// extend the index at most this often, folding everything that piled up into
+/// one pass instead of re-mapping and re-laying out once per event.
+const GROWTH_INTERVAL: Duration = Duration::from_millis(50);
+
 struct App {
     t0: Instant,
+    /// Kept so the notify callback can wake the UI even when it is idle.
+    ctx: egui::Context,
     bench_window: bool,
     scroll_bench: Option<ScrollBench>,
     scroll_offset: Option<f32>,
@@ -458,6 +466,11 @@ struct App {
     dirty: bool,
 
     follow: bool,
+    /// Where the tail is: pinned to the bottom, paused by a scroll, or
+    /// counting the lines that arrived while paused.
+    follow_state: FollowState,
+    /// Last time a notify burst was folded into the index ([`GROWTH_INTERVAL`]).
+    last_growth: Option<Instant>,
     watcher: Option<notify::RecommendedWatcher>,
     watch_flag: Arc<AtomicBool>,
 
@@ -482,6 +495,7 @@ impl App {
         let row_height = cc.egui_ctx.fonts_mut(|f| f.row_height(&font)).round() + 3.0;
         App {
             t0,
+            ctx: cc.egui_ctx.clone(),
             bench_window,
             scroll_bench: None,
             scroll_offset: None,
@@ -513,6 +527,8 @@ impl App {
             result_stale: false,
             dirty: false,
             follow: false,
+            follow_state: FollowState::new(0),
+            last_growth: None,
             watcher: None,
             watch_flag: Arc::new(AtomicBool::new(false)),
             current_line: 0,
@@ -600,6 +616,8 @@ impl App {
         self.total_lines = 0;
         self.row_cache.clear();
         self.enc_choice = None; // a new file starts in auto mode
+        self.follow_state = FollowState::new(0);
+        self.last_growth = None;
 
         match Source::open(&path) {
             Ok(src) => {
@@ -682,6 +700,7 @@ impl App {
             self.index_progress = 0.0;
             self.index_ms = 0;
             self.counts = levels::Counts::default();
+            self.follow_state = FollowState::new(0);
             self.indexer = Some(Indexer::spawn(self.index.clone(), data, len, target));
         }
         let mode = self.encoding_mode();
@@ -721,6 +740,9 @@ impl App {
     fn set_follow(&mut self, on: bool) {
         self.follow = on;
         if on {
+            // Turning follow on always means "show me the tail": whatever was
+            // scrolled away from is not interesting anymore.
+            self.follow_state.request_resume();
             self.start_watcher();
         } else {
             self.watcher = None;
@@ -730,6 +752,7 @@ impl App {
     fn start_watcher(&mut self) {
         let Some(src) = &self.src else { return };
         let flag = self.watch_flag.clone();
+        let ctx = self.ctx.clone();
         let mut w = match notify::recommended_watcher(move |res: notify::Result<notify::Event>| {
             if let Ok(ev) = res {
                 if matches!(
@@ -737,6 +760,8 @@ impl App {
                     notify::EventKind::Modify(_) | notify::EventKind::Create(_)
                 ) {
                     flag.store(true, Ordering::SeqCst);
+                    // Without this the window only updates on mouse movement.
+                    ctx.request_repaint();
                 }
             }
         }) {
@@ -762,29 +787,46 @@ impl App {
         self.watcher = Some(w);
     }
 
-    fn refresh_if_grown(&mut self) {
-        if !self.watch_flag.swap(false, Ordering::SeqCst) {
+    fn refresh_if_grown(&mut self, ctx: &egui::Context) {
+        if !self.watch_flag.load(Ordering::SeqCst) {
             return;
         }
+        if let Some(last) = self.last_growth {
+            let waited = last.elapsed();
+            if waited < GROWTH_INTERVAL {
+                // Leave the flag set and come back when the window opens; every
+                // byte written in between is picked up by that one pass.
+                ctx.request_repaint_after(GROWTH_INTERVAL - waited);
+                return;
+            }
+        }
+        self.last_growth = Some(Instant::now());
+        self.watch_flag.store(false, Ordering::SeqCst);
         let Some(src) = &mut self.src else { return };
-        let old_len = src.len;
         match src.refresh() {
-            Ok(true) => {
+            Ok(Refresh::Grew) => {
                 if let Some(ix) = &self.indexer {
-                    if src.len < old_len {
-                        // truncated or rotated: the old offsets are meaningless
-                        ix.reset(src.data.clone(), src.len);
-                        self.total_lines = 0;
-                        self.current_line = 0;
-                    } else {
-                        ix.set_data(src.data.clone(), src.len);
-                    }
+                    ix.set_data(src.data.clone(), src.len);
                 }
                 self.result_stale = true;
                 self.index_done = false;
                 self.row_cache.clear();
             }
-            Ok(false) => {}
+            Ok(Refresh::Reset) => {
+                // Truncated or rotated: the old byte offsets, and every search
+                // hit found in the old file, belong to content that is gone.
+                if let Some(ix) = &self.indexer {
+                    ix.reset(src.data.clone(), src.len);
+                }
+                self.total_lines = 0;
+                self.current_line = 0;
+                self.follow_state.on_truncate();
+                self.result_stale = true;
+                self.index_done = false;
+                self.row_cache.clear();
+                self.dirty = true;
+            }
+            Ok(Refresh::Unchanged) => {}
             Err(e) => {
                 self.notice = Some(i18n::tr_args(
                     "notice.refresh_failed",
@@ -1224,7 +1266,12 @@ impl App {
             .map(|s| s.len())
             .unwrap_or(self.total_lines);
         let row_h = self.row_height;
-        let stick = self.follow;
+        let stick = self.follow && self.follow_state.pinned();
+        // A click on the "N new lines" button (or follow being turned on) asks
+        // for exactly one jump to the very bottom.
+        let jump = self.follow
+            && self.scroll_offset.is_none()
+            && self.follow_state.take_resume();
         egui::CentralPanel::default()
             .frame(egui::Frame {
                 fill: palette::BG,
@@ -1262,8 +1309,17 @@ impl App {
                     .stick_to_bottom(stick);
                 if let Some(off) = self.scroll_offset {
                     area = area.vertical_scroll_offset(off);
+                } else if jump {
+                    // Exact bottom: the content is `rows * row_h` high (row
+                    // spacing is zero, set above) and the viewport is exactly
+                    // what the central panel has left, so this is the same
+                    // `content - viewport` egui calls `max_offset`. Landing on
+                    // it exactly (not a pixel past) is what puts egui's own
+                    // `stick_to_bottom` back into its stuck state.
+                    let bottom = (rows as f32 * row_h - ui.available_height()).max(0.0);
+                    area = area.vertical_scroll_offset(bottom);
                 }
-                area.show_rows(ui, row_h, rows, |ui, range| {
+                let out = area.show_rows(ui, row_h, rows, |ui, range| {
                         let first = range.start;
                         for row in range {
                             let line = match &subset {
@@ -1283,7 +1339,49 @@ impl App {
                                 .unwrap_or(first);
                         }
                     });
+                if self.follow {
+                    let max_offset = (out.content_size.y - out.inner_rect.height()).max(0.0);
+                    self.follow_state.on_scroll(out.state.clamped_offset().y, max_offset, row_h);
+                    if self.follow_state.button_visible() {
+                        self.new_lines_button(ui);
+                    }
+                }
             });
+    }
+
+    /// Floating "N new lines ↓" control in the bottom-right corner of the log
+    /// view. It lives inside the central panel, so it never covers the status
+    /// bar, and a click resumes tailing.
+    fn new_lines_button(&mut self, ui: &mut egui::Ui) {
+        let text = i18n::tr_args(
+            "ui.follow_new",
+            &[("count", &self.follow_state.new_lines().to_string())],
+        );
+        let pos = ui.max_rect().right_bottom() - egui::vec2(16.0, 16.0);
+        let clicked = egui::Area::new(ui.make_persistent_id("follow_new_lines"))
+            .order(egui::Order::Foreground)
+            .pivot(egui::Align2::RIGHT_BOTTOM)
+            .fixed_pos(pos)
+            .show(ui.ctx(), |ui| {
+                let resp = ui
+                    .add(
+                        egui::Button::new(egui::RichText::new(text).color(palette::TEXT))
+                            .fill(palette::SELECTION)
+                            .stroke(egui::Stroke::new(1.0, palette::GUTTER))
+                            .corner_radius(12.0)
+                            .min_size(egui::vec2(0.0, 26.0))
+                            // The area sizes itself to the button, so wrapping would
+                            // feed a narrower width back every frame and split the
+                            // label across two lines.
+                            .wrap_mode(egui::TextWrapMode::Extend),
+                    )
+                    .on_hover_text(i18n::tr("ui.follow_new_tip"));
+                resp.clicked()
+            })
+            .inner;
+        if clicked {
+            self.follow_state.request_resume();
+        }
     }
 
     fn paint_row(&mut self, ui: &mut egui::Ui, line: usize) {
@@ -1401,8 +1499,13 @@ impl eframe::App for App {
         }
 
         self.handle_input(&ctx);
-        self.refresh_if_grown();
+        self.refresh_if_grown(&ctx);
         self.poll_index();
+        self.follow_state.on_grow(self.total_lines);
+        if self.follow_state.take_truncation() {
+            self.notice = Some(i18n::tr("notice.truncated"));
+            self.notice_err = false;
+        }
         if self.dirty {
             self.dirty = false;
             self.start_scan();

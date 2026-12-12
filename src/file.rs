@@ -285,6 +285,19 @@ pub struct Source {
     pub detected: Encoding,
 }
 
+/// What a re-stat of the watched path found. The UI reacts differently to
+/// growth (extend the index) and to a reset (rebuild it).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Refresh {
+    /// Nothing changed.
+    Unchanged,
+    /// The same file grew; the mapping was replaced.
+    Grew,
+    /// The path now holds a shorter file: truncated in place, or rotated and
+    /// recreated. The source was reopened, so old byte offsets are meaningless.
+    Reset,
+}
+
 impl Source {
     pub fn open(path: impl AsRef<Path>) -> io::Result<Source> {
         let path = path.as_ref().to_path_buf();
@@ -302,15 +315,41 @@ impl Source {
         })
     }
 
-    /// Re-map after growth. Returns `true` when the length changed.
-    pub fn refresh(&mut self) -> io::Result<bool> {
+    /// Re-stat the file. Returns [`Refresh::Reset`] when the path now holds a
+    /// shorter file, and reopens it in that case.
+    ///
+    /// The *path* is what a tail reader must follow, not the handle it opened:
+    /// on rotation the handle keeps pointing at the renamed old file, which
+    /// never grows again. A path that is briefly missing (rotated away, new
+    /// file not created yet) is not an error; the next event re-checks it.
+    pub fn refresh(&mut self) -> io::Result<Refresh> {
+        let path_len = match std::fs::metadata(&self.path) {
+            Ok(m) => m.len(),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => self.len,
+            Err(e) => return Err(e),
+        };
+        if path_len < self.len {
+            self.reopen()?;
+            return Ok(Refresh::Reset);
+        }
         let len = self.file.metadata()?.len();
         if len == self.len {
-            return Ok(false);
+            return Ok(Refresh::Unchanged);
         }
         self.data = Arc::new(map_file(&self.file, len)?);
         self.len = len;
-        Ok(true)
+        Ok(Refresh::Grew)
+    }
+
+    /// Open the path again: new handle, new mapping, new length. The encoding
+    /// choice is kept — a rotating log stream does not change its encoding.
+    fn reopen(&mut self) -> io::Result<()> {
+        let file = File::open(&self.path)?;
+        let len = file.metadata()?.len();
+        self.data = Arc::new(map_file(&file, len)?);
+        self.file = file;
+        self.len = len;
+        Ok(())
     }
 }
 
@@ -751,7 +790,7 @@ mod tests {
             let mut f = std::fs::OpenOptions::new().append(true).open(&path).unwrap();
             f.write_all(b"o\nthree\n").unwrap();
         }
-        assert!(src.refresh().unwrap());
+        assert_eq!(src.refresh().unwrap(), Refresh::Grew);
         index_range(&src.data, 4, src.len, src.enc, &m, &|| false);
         let g = m.lock().unwrap();
         assert_eq!(g.total_lines, 3);
@@ -759,5 +798,30 @@ mod tests {
         assert_eq!(line_text(&src.data, &g, src.enc, 2).unwrap(), "three");
         drop(g);
         let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn rotation_reopens_the_new_shorter_file() {
+        let dir = std::env::temp_dir().join("logsight-tests");
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join(format!("rotate-{}.log", std::process::id()));
+        let old = dir.join(format!("rotate-{}.log.1", std::process::id()));
+        std::fs::write(&path, b"old one\nold two\nold three\n").unwrap();
+        let mut src = Source::open(&path).unwrap();
+        let old_len = src.len;
+        assert_eq!(src.refresh().unwrap(), Refresh::Unchanged);
+
+        // Rotation as a log writer does it: rename away, create a new file.
+        let _ = std::fs::remove_file(&old);
+        std::fs::rename(&path, &old).unwrap();
+        std::fs::write(&path, b"new one\n").unwrap();
+
+        assert_eq!(src.refresh().unwrap(), Refresh::Reset);
+        assert!(src.len < old_len, "{} !< {old_len}", src.len);
+        assert_eq!(&src.data[..], b"new one\n");
+        assert_eq!(src.len, 8);
+
+        let _ = std::fs::remove_file(&path);
+        let _ = std::fs::remove_file(&old);
     }
 }
