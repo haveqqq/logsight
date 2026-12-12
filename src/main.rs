@@ -13,11 +13,12 @@ use std::time::{Duration, Instant};
 use clap::Parser;
 use eframe::egui;
 
-use logsight::file::{self, Indexer, LineIndex, Source};
+use logsight::file::{self, Encoding, Indexer, LineIndex, Source};
 use logsight::highlight::RuleSet;
 use logsight::levels::{self, Level, COUNT};
 use logsight::render::{self, palette, RowCache, RowSpec};
 use logsight::search::{Matcher, Query, ScanCtl};
+use logsight::{config, fonts, i18n};
 
 #[derive(Parser, Debug)]
 #[command(
@@ -45,6 +46,10 @@ struct Cli {
     #[arg(long)]
     follow: bool,
 
+    /// UI language: auto (system), en, zh-CN, or en-XA (pseudo-locale, testing)
+    #[arg(long, value_name = "LANG")]
+    lang: Option<String>,
+
     /// Open a window, scroll 10 000 rows, print frame timings, then exit
     #[arg(long)]
     bench_scroll: bool,
@@ -53,6 +58,18 @@ struct Cli {
 fn main() {
     let t0 = Instant::now();
     let cli = Cli::parse();
+
+    // Translations: embedded catalogue first, then an optional `locales/`
+    // directory next to the exe so a community translation needs no rebuild.
+    if let Some(dir) = locales_override_dir() {
+        i18n::load_overrides(&dir);
+    }
+    let config_path = cli.toml.clone().or_else(config::find_existing);
+    let language = cli
+        .lang
+        .clone()
+        .unwrap_or_else(|| config::load_language(config_path.as_deref()));
+    i18n::set_language(&language);
 
     if let Some(path) = &cli.bench {
         match run_bench(path) {
@@ -65,8 +82,7 @@ fn main() {
         return;
     }
 
-    let rules_path = cli.toml.clone().or_else(default_rules_path);
-    let rules = RuleSet::load(rules_path.as_deref());
+    let rules = RuleSet::load(config_path.as_deref());
 
     let target = cli.bench_window.clone().or(cli.file.clone());
     let bench_window = cli.bench_window.is_some();
@@ -80,11 +96,20 @@ fn main() {
         ..Default::default()
     };
 
+    let settings_path = config::settings_path();
     let result = eframe::run_native(
         "LogSight",
         options,
         Box::new(move |cc| {
-            let mut app = App::new(cc, t0, rules_path.clone(), rules, bench_window);
+            fonts::install(&cc.egui_ctx);
+            let mut app = App::new(
+                cc,
+                t0,
+                rules,
+                bench_window,
+                language.clone(),
+                settings_path.clone(),
+            );
             app.install_dark_theme(&cc.egui_ctx);
             if let Some(path) = target.clone() {
                 app.open(path);
@@ -104,15 +129,11 @@ fn main() {
     }
 }
 
-fn default_rules_path() -> Option<PathBuf> {
-    let mut candidates = Vec::new();
-    if let Ok(exe) = std::env::current_exe() {
-        if let Some(dir) = exe.parent() {
-            candidates.push(dir.join("logsight.toml"));
-        }
-    }
-    candidates.push(PathBuf::from("logsight.toml"));
-    candidates.into_iter().find(|p| p.exists())
+/// `locales/` beside the executable, if the user put one there.
+fn locales_override_dir() -> Option<PathBuf> {
+    let exe = std::env::current_exe().ok()?;
+    let dir = exe.parent()?.join("locales");
+    dir.is_dir().then_some(dir)
 }
 
 // ------------------------------------------------------------------- bench
@@ -159,7 +180,7 @@ fn run_bench(path: &PathBuf) -> Result<(), String> {
 
     // "first screen": decode + highlight + lay out the first 60 rows through
     // the real render path (headless egui context, no GPU/window).
-    let rules = RuleSet::load(default_rules_path().as_deref());
+    let rules = RuleSet::load(config::find_existing().as_deref());
     let (blocks_checked, blocks_bad) = verify_blocks(&src.data, &idx, src.enc);
 
     let t_first = Instant::now();
@@ -413,11 +434,16 @@ struct App {
     total_lines: usize,
 
     rules: RuleSet,
-    toml_path: Option<PathBuf>,
+    settings_path: PathBuf,
     row_cache: RowCache,
     font: egui::FontId,
     row_height: f32,
     num_width: usize,
+
+    /// Persisted language setting (`auto` / `en` / `zh-CN`).
+    language: String,
+    /// Manual encoding override; `None` = follow detection.
+    enc_choice: Option<Encoding>,
 
     ui: Ui,
     matcher: Option<Matcher>,
@@ -447,9 +473,10 @@ impl App {
     fn new(
         cc: &eframe::CreationContext<'_>,
         t0: Instant,
-        toml_path: Option<PathBuf>,
         rules: RuleSet,
         bench_window: bool,
+        language: String,
+        settings_path: PathBuf,
     ) -> App {
         let font = egui::FontId::monospace(13.0);
         let row_height = cc.egui_ctx.fonts_mut(|f| f.row_height(&font)).round() + 3.0;
@@ -468,11 +495,13 @@ impl App {
             counts: levels::Counts::default(),
             total_lines: 0,
             rules,
-            toml_path,
+            settings_path,
             row_cache: RowCache::default(),
             font,
             row_height,
             num_width: 6,
+            language,
+            enc_choice: None,
             ui: Ui::default(),
             matcher: None,
             matcher_error: None,
@@ -570,24 +599,27 @@ impl App {
         self.counts = levels::Counts::default();
         self.total_lines = 0;
         self.row_cache.clear();
+        self.enc_choice = None; // a new file starts in auto mode
 
         match Source::open(&path) {
             Ok(src) => {
                 self.num_width = 6;
+                let name = src
+                    .path
+                    .file_name()
+                    .map(|s| s.to_string_lossy().to_string())
+                    .unwrap_or_default();
+                let size = fmt_mb(src.len);
+                let enc = src.enc.name();
                 self.indexer = Some(Indexer::spawn(
                     self.index.clone(),
                     src.data.clone(),
                     src.len,
                     src.enc,
                 ));
-                self.notice = Some(format!(
-                    "opened {} ({}, {})",
-                    src.path
-                        .file_name()
-                        .map(|s| s.to_string_lossy().to_string())
-                        .unwrap_or_default(),
-                    fmt_mb(src.len),
-                    src.enc.name()
+                self.notice = Some(i18n::tr_args(
+                    "notice.opened",
+                    &[("name", &name), ("size", &size), ("encoding", enc)],
                 ));
                 self.notice_err = false;
                 self.src = Some(src);
@@ -597,22 +629,90 @@ impl App {
             }
             Err(e) => {
                 self.src = None;
-                self.notice = Some(format!("cannot open {}: {e}", path.display()));
+                let path = path.display().to_string();
+                let error = e.to_string();
+                self.notice = Some(i18n::tr_args(
+                    "notice.open_failed",
+                    &[("path", &path), ("error", &error)],
+                ));
                 self.notice_err = true;
             }
         }
     }
 
+    /// Switch the UI language, persist the setting, and drop cached row
+    /// galleys (the truncation note is translated and lives in them).
+    fn set_language(&mut self, setting: String) {
+        i18n::set_language(&setting);
+        let display = i18n::language_name(&setting);
+        self.language = setting.clone();
+        self.row_cache.clear();
+        let save_error = config::save_language(&self.settings_path, &setting)
+            .err()
+            .map(|e| e.to_string());
+        self.notice = Some(match &save_error {
+            Some(e) => i18n::tr_args("notice.settings_failed", &[("error", e)]),
+            None => i18n::tr_args("notice.language", &[("language", &display)]),
+        });
+        self.notice_err = save_error.is_some();
+    }
+
+    /// `None` = auto. Re-decoding is free (the index is byte offsets); only a
+    /// change of newline width (UTF-16 vs everything else) invalidates the
+    /// index, so only then is it rebuilt.
+    fn set_encoding(&mut self, choice: Option<Encoding>) {
+        self.enc_choice = choice;
+        let (target, old_width) = match &self.src {
+            Some(src) => (choice.unwrap_or(src.detected), src.enc.nl_width()),
+            None => return,
+        };
+        let Some(src) = &mut self.src else { return };
+        if src.enc == target {
+            return;
+        }
+        src.enc = target;
+        self.row_cache.clear();
+        self.dirty = true;
+        if target.nl_width() != old_width {
+            let (data, len) = (src.data.clone(), src.len);
+            self.indexer = None;
+            self.index = Arc::new(Mutex::new(LineIndex::new()));
+            self.total_lines = 0;
+            self.index_done = false;
+            self.index_progress = 0.0;
+            self.index_ms = 0;
+            self.counts = levels::Counts::default();
+            self.indexer = Some(Indexer::spawn(self.index.clone(), data, len, target));
+        }
+        let mode = self.encoding_mode();
+        self.notice = Some(i18n::tr_args(
+            "notice.encoding",
+            &[("encoding", target.name()), ("mode", &mode)],
+        ));
+        self.notice_err = false;
+    }
+
+    fn encoding_mode(&self) -> String {
+        if self.enc_choice.is_some() {
+            i18n::tr("status.enc_manual")
+        } else {
+            i18n::tr("status.enc_auto")
+        }
+    }
+
     fn reload_rules(&mut self) {
-        self.rules = RuleSet::load(self.toml_path.as_deref());
+        self.rules = RuleSet::load(config::find_existing().as_deref());
         self.row_cache.clear();
         if let Some(e) = &self.rules.error {
-            self.notice = Some(format!("rules: {e}"));
+            self.notice = Some(i18n::tr_args("notice.rules_error", &[("error", e)]));
             self.notice_err = true;
         } else {
             self.notice = Some(match &self.rules.loaded_from {
-                Some(p) => format!("rules reloaded from {}", p.display()),
-                None => "built-in rules only (no logsight.toml found)".into(),
+                Some(p) => i18n::tr_args(
+                    "notice.rules_reloaded",
+                    &[("path", &p.display().to_string())],
+                ),
+                None => i18n::tr("notice.rules_builtin"),
             });
             self.notice_err = false;
         }
@@ -642,14 +742,20 @@ impl App {
         }) {
             Ok(w) => w,
             Err(e) => {
-                self.notice = Some(format!("follow unavailable: {e}"));
+                self.notice = Some(i18n::tr_args(
+                    "notice.follow_unavailable",
+                    &[("error", &e.to_string())],
+                ));
                 self.notice_err = true;
                 return;
             }
         };
         use notify::Watcher;
         if let Err(e) = w.watch(&src.path, notify::RecursiveMode::NonRecursive) {
-            self.notice = Some(format!("follow unavailable: {e}"));
+            self.notice = Some(i18n::tr_args(
+                "notice.follow_unavailable",
+                &[("error", &e.to_string())],
+            ));
             self.notice_err = true;
             return;
         }
@@ -680,7 +786,10 @@ impl App {
             }
             Ok(false) => {}
             Err(e) => {
-                self.notice = Some(format!("refresh failed: {e}"));
+                self.notice = Some(i18n::tr_args(
+                    "notice.refresh_failed",
+                    &[("error", &e.to_string())],
+                ));
                 self.notice_err = true;
             }
         }
@@ -743,7 +852,7 @@ impl App {
                 Ok(m) => Some(m),
                 Err(e) => {
                     self.matcher_error = Some(e.clone());
-                    self.notice = Some(format!("search: {e}"));
+                    self.notice = Some(i18n::tr_args("notice.search_error", &[("error", &e)]));
                     self.notice_err = true;
                     None
                 }
@@ -825,11 +934,16 @@ impl App {
 
     fn top_bar(&mut self, ui: &mut egui::Ui) {
         egui::Panel::top("top").show(ui, |ui| {
-            ui.horizontal(|ui| {
-                if ui.button("Open").clicked() {
+            // Wrapping, not clipping: a verbose translation must push controls to
+            // a second line rather than hide the language/encoding dropdowns.
+            ui.horizontal_wrapped(|ui| {
+                if ui.button(i18n::tr("ui.open")).clicked() {
                     if let Some(p) = rfd::FileDialog::new()
-                        .add_filter("Log files", &["log", "txt", "jsonl", "out", "err", "trace"])
-                        .add_filter("All files", &["*"])
+                        .add_filter(
+                            i18n::tr("ui.open.log_files"),
+                            &["log", "txt", "jsonl", "out", "err", "trace"],
+                        )
+                        .add_filter(i18n::tr("ui.open.all_files"), &["*"])
                         .pick_file()
                     {
                         self.open(p);
@@ -852,7 +966,7 @@ impl App {
                     }
                     None => {
                         ui.label(
-                            egui::RichText::new("no file — Open, drop a file, or pass a path")
+                            egui::RichText::new(i18n::tr("ui.no_file"))
                                 .color(palette::GUTTER),
                         );
                     }
@@ -860,9 +974,9 @@ impl App {
                 ui.separator();
                 let prev = (self.ui.search.clone(), self.ui.case_sensitive, self.ui.regex);
                 let resp = ui.add_sized(
-                    [340.0, 22.0],
+                    [280.0, 22.0],
                     egui::TextEdit::singleline(&mut self.ui.search)
-                        .hint_text("search  (Ctrl+F)  Enter to scan"),
+                        .hint_text(i18n::tr("ui.search_hint")),
                 );
                 if self.ui.focus_search {
                     resp.request_focus();
@@ -870,34 +984,34 @@ impl App {
                 }
                 if ui
                     .selectable_label(self.ui.case_sensitive, "Aa")
-                    .on_hover_text("case sensitive")
+                    .on_hover_text(i18n::tr("ui.case_tip"))
                     .clicked()
                 {
                     self.ui.case_sensitive = !self.ui.case_sensitive;
                 }
                 if ui
                     .selectable_label(self.ui.regex, ".*")
-                    .on_hover_text("regular expression")
+                    .on_hover_text(i18n::tr("ui.regex_tip"))
                     .clicked()
                 {
                     self.ui.regex = !self.ui.regex;
                 }
                 if ui
-                    .selectable_label(self.ui.only_matching, "only matches")
-                    .on_hover_text("show only lines that match")
+                    .selectable_label(self.ui.only_matching, i18n::tr("ui.only_matches"))
+                    .on_hover_text(i18n::tr("ui.only_matches_tip"))
                     .clicked()
                 {
                     self.ui.only_matching = !self.ui.only_matching;
                 }
                 let prev_follow = self.follow;
                 if ui
-                    .selectable_label(self.follow, "follow")
-                    .on_hover_text("watch the file for growth")
+                    .selectable_label(self.follow, i18n::tr("ui.follow"))
+                    .on_hover_text(i18n::tr("ui.follow_tip"))
                     .clicked()
                 {
                     self.set_follow(!prev_follow);
                 }
-                if ui.button("reload rules").clicked() {
+                if ui.button(i18n::tr("ui.reload_rules")).clicked() {
                     self.reload_rules();
                 }
                 let now = (self.ui.search.clone(), self.ui.case_sensitive, self.ui.regex);
@@ -907,6 +1021,47 @@ impl App {
                 if resp.changed() {
                     self.dirty = true;
                 }
+                ui.separator();
+                ui.label(
+                    egui::RichText::new(i18n::tr("ui.language"))
+                        .color(palette::GUTTER)
+                        .small(),
+                );
+                let mut language = self.language.clone();
+                egui::ComboBox::from_id_salt("language")
+                    .width(80.0)
+                    .selected_text(i18n::language_name(&self.language))
+                    .show_ui(ui, |ui| {
+                        for code in i18n::CHOICES {
+                            ui.selectable_value(&mut language, code.to_string(), i18n::language_name(code));
+                        }
+                    });
+                if language != self.language {
+                    self.set_language(language);
+                }
+
+                ui.label(
+                    egui::RichText::new(i18n::tr("ui.encoding"))
+                        .color(palette::GUTTER)
+                        .small(),
+                );
+                let mut enc: Option<Encoding> = self.enc_choice;
+                let enc_text = match enc {
+                    Some(e) => e.name().to_string(),
+                    None => i18n::tr("ui.encoding.auto"),
+                };
+                egui::ComboBox::from_id_salt("encoding")
+                    .width(96.0)
+                    .selected_text(enc_text)
+                    .show_ui(ui, |ui| {
+                        ui.selectable_value(&mut enc, None, i18n::tr("ui.encoding.auto"));
+                        for e in Encoding::CHOICES {
+                            ui.selectable_value(&mut enc, Some(e), e.name());
+                        }
+                    });
+                if enc != self.enc_choice {
+                    self.set_encoding(enc);
+                }
             });
         });
     }
@@ -914,11 +1069,11 @@ impl App {
     fn filter_bar(&mut self, ui: &mut egui::Ui) {
         egui::Panel::top("filters").show(ui, |ui| {
             ui.horizontal(|ui| {
-                ui.label(egui::RichText::new("levels").color(palette::GUTTER));
+                ui.label(egui::RichText::new(i18n::tr("ui.levels")).color(palette::GUTTER));
                 let all_on = self.level_filter.iter().all(|b| *b);
                 if ui
-                    .selectable_label(all_on, "all")
-                    .on_hover_text("no level filter")
+                    .selectable_label(all_on, i18n::tr("ui.levels.all"))
+                    .on_hover_text(i18n::tr("ui.levels.all_tip"))
                     .clicked()
                 {
                     self.level_filter = [true; COUNT];
@@ -943,9 +1098,10 @@ impl App {
                 }
                 ui.separator();
                 if let Some(e) = &self.rules.error {
-                    ui.label(egui::RichText::new(format!("rules: {e}")).color(
-                        egui::Color32::from_rgb(0xff, 0xa5, 0x6b),
-                    ));
+                    ui.label(
+                        egui::RichText::new(i18n::tr_args("ui.rules_error", &[("error", e)]))
+                            .color(egui::Color32::from_rgb(0xff, 0xa5, 0x6b)),
+                    );
                 }
                 if let Some(n) = &self.notice {
                     let color = if self.notice_err {
@@ -957,7 +1113,7 @@ impl App {
                 }
                 if self.result_stale {
                     ui.label(
-                        egui::RichText::new("file grew — results stale")
+                        egui::RichText::new(i18n::tr("ui.stale"))
                             .color(egui::Color32::from_rgb(0xff, 0xd1, 0x66))
                             .small(),
                     );
@@ -969,30 +1125,49 @@ impl App {
     fn status_bar(&mut self, ui: &mut egui::Ui) {
         egui::Panel::bottom("status").show(ui, |ui| {
             ui.horizontal(|ui| {
+                let mode = self.encoding_mode();
                 let shown = self.subset().map(|s| s.len());
                 let total = self.total_lines;
-                let mut pos = format!("line {} / {}", self.current_line + 1, total);
+                let mut pos = i18n::tr_args(
+                    "status.line",
+                    &[
+                        ("line", &(self.current_line + 1).to_string()),
+                        ("total", &total.to_string()),
+                    ],
+                );
                 if let Some(n) = shown {
-                    pos.push_str(&format!("  ({n} shown)"));
+                    pos.push(' ');
+                    pos.push_str(&i18n::tr_args("status.shown", &[("count", &n.to_string())]));
                 }
                 ui.label(pos);
                 ui.separator();
                 if let Some(s) = &self.src {
-                    ui.label(egui::RichText::new(s.enc.name()).color(palette::GUTTER));
+                    ui.label(
+                        egui::RichText::new(i18n::tr_args(
+                            "status.encoding",
+                            &[("encoding", s.enc.name()), ("mode", &mode)],
+                        ))
+                        .color(palette::GUTTER),
+                    );
                 }
                 ui.separator();
                 if self.index_done {
                     ui.label(
-                        egui::RichText::new(format!("indexed in {} ms", self.index_ms))
-                            .color(palette::GUTTER),
+                        egui::RichText::new(i18n::tr_args(
+                            "status.indexed",
+                            &[("ms", &self.index_ms.to_string())],
+                        ))
+                        .color(palette::GUTTER),
                     );
                 } else {
                     ui.label(
-                        egui::RichText::new(format!(
-                            "indexing {:.0}%  {} lines  {} ms",
-                            self.index_progress * 100.0,
-                            self.total_lines,
-                            self.index_ms
+                        egui::RichText::new(i18n::tr_args(
+                            "status.indexing",
+                            &[
+                                ("percent", &format!("{:.0}", self.index_progress * 100.0)),
+                                ("lines", &self.total_lines.to_string()),
+                                ("ms", &self.index_ms.to_string()),
+                            ],
                         ))
                         .color(palette::GUTTER),
                     );
@@ -1000,32 +1175,40 @@ impl App {
                 ui.separator();
                 if self.scan.is_some() {
                     ui.label(
-                        egui::RichText::new(format!("scanning {:.0}%", self.scan_progress * 100.0))
-                            .color(egui::Color32::from_rgb(0xff, 0xd1, 0x66)),
+                        egui::RichText::new(i18n::tr_args(
+                            "status.scanning",
+                            &[("percent", &format!("{:.0}", self.scan_progress * 100.0))],
+                        ))
+                        .color(egui::Color32::from_rgb(0xff, 0xd1, 0x66)),
                     );
                 } else if let Some(r) = &self.result {
                     let ms = self.scan_ms.unwrap_or(0);
-                    ui.label(format!("{} matches in {} ms", r.len(), ms));
+                    ui.label(i18n::tr_args(
+                        "status.matches",
+                        &[("count", &r.len().to_string()), ("ms", &ms.to_string())],
+                    ));
                 }
                 ui.separator();
+                let na = "n/a".to_string();
+                let rss = self
+                    .rss_mb
+                    .map(|m| format!("{m:.0} MB"))
+                    .unwrap_or_else(|| na.clone());
+                let private = self
+                    .private_mb
+                    .map(|m| format!("{m:.0} MB"))
+                    .unwrap_or(na);
                 ui.label(
-                    egui::RichText::new(format!(
-                        "mem {} / private {}",
-                        self.rss_mb
-                            .map(|m| format!("{m:.0} MB"))
-                            .unwrap_or_else(|| "n/a".into()),
-                        self.private_mb
-                            .map(|m| format!("{m:.0} MB"))
-                            .unwrap_or_else(|| "n/a".into())
+                    egui::RichText::new(i18n::tr_args(
+                        "status.mem",
+                        &[("rss", &rss), ("private", &private)],
                     ))
                     .color(palette::GUTTER),
                 )
-                .on_hover_text(
-                    "working set (incl. mmap'd pages) / private commit (app allocations)",
-                );
+                .on_hover_text(i18n::tr("status.mem_tip"));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.label(
-                        egui::RichText::new("Ctrl+O open · Ctrl+F search · Ctrl+R rules · Esc clear")
+                        egui::RichText::new(i18n::tr("status.shortcuts"))
                             .color(palette::GUTTER)
                             .small(),
                     );
@@ -1051,7 +1234,7 @@ impl App {
                 if self.src.is_none() {
                     ui.centered_and_justified(|ui| {
                         ui.label(
-                            egui::RichText::new("Drop a log file here, or press Open")
+                            egui::RichText::new(i18n::tr("body.drop"))
                                 .color(palette::GUTTER)
                                 .size(18.0),
                         );
@@ -1060,9 +1243,13 @@ impl App {
                 }
                 if rows == 0 {
                     let msg = if self.total_lines == 0 {
-                        if self.index_done { "empty file" } else { "indexing…" }
+                        if self.index_done {
+                            i18n::tr("body.empty_file")
+                        } else {
+                            i18n::tr("body.indexing")
+                        }
                     } else {
-                        "no lines match the current filter"
+                        i18n::tr("body.no_match")
                     };
                     ui.centered_and_justified(|ui| {
                         ui.label(egui::RichText::new(msg).color(palette::GUTTER).size(16.0));
@@ -1170,8 +1357,11 @@ impl App {
         let open = ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::O));
         if open {
             if let Some(p) = rfd::FileDialog::new()
-                .add_filter("Log files", &["log", "txt", "jsonl", "out", "err", "trace"])
-                .add_filter("All files", &["*"])
+                .add_filter(
+                    i18n::tr("ui.open.log_files"),
+                    &["log", "txt", "jsonl", "out", "err", "trace"],
+                )
+                .add_filter(i18n::tr("ui.open.all_files"), &["*"])
                 .pick_file()
             {
                 self.open(p);

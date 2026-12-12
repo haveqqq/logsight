@@ -201,8 +201,9 @@ pub fn layout_row(ctx: &egui::Context, spec: &RowSpec<'_>) -> Arc<Galley> {
     }
 
     if let Some(omitted) = spec.omitted {
+        let bytes = omitted.to_string();
         job.append(
-            &format!("  \u{2026} (+{omitted} bytes not shown)"),
+            &crate::i18n::tr_args("view.truncated", &[("bytes", &bytes)]),
             0.0,
             TextFormat {
                 font_id: spec.font.clone(),

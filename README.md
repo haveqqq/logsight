@@ -10,6 +10,12 @@ viewer, not an editor.
 - level filters with counts, literal/regex search, "only matching lines", follow-tail
 - syslog / logback / Python / JSONL highlighting, `logsight.toml` for extra rules
 - single executable, no runtime dependencies
+- **English / 简体中文 UI** — switches instantly, follows the system language by default, and
+  takes community translations from a `locales/` folder next to the exe (no rebuild)
+- **bundled Noto Sans Mono CJK SC** (OFL 1.1): Latin, Cyrillic, Chinese, Japanese and Korean
+  logs render without tofu boxes and stay column-aligned
+- encoding detection with a manual override: UTF-8, UTF-16LE/BE, GBK, Big5, Shift_JIS,
+  Windows-1252; invalid bytes become `U+FFFD` instead of dropping a line
 
 ## Build
 
@@ -19,15 +25,17 @@ cargo build --release
 ./target/release/logsight                # macOS / Linux
 ```
 
-Artifact: `target/release/logsight.exe` (~7.4 MB). Requires Rust 1.95+ (edition 2021).
-Windows is the primary target; the code has no Windows-only logic except the RSS probe,
-which has a Linux fallback and degrades to "n/a" elsewhere.
+Artifact: `target/release/logsight.exe` (~24 MB, of which ~16 MB is the embedded CJK font).
+Requires Rust 1.95+ (edition 2021). Windows is the primary target; the code has no
+Windows-only logic except the RSS probe, which has a Linux fallback and degrades to "n/a"
+elsewhere.
 
 ## Run
 
 ```sh
 logsight big.log                       # open the viewer
 logsight --toml rules.toml big.log     # extra highlight rules
+logsight --lang zh-CN big.log          # force the UI language (auto | en | zh-CN | en-XA)
 logsight --follow app.log              # start in follow-tail mode
 logsight --bench big.log               # headless benchmark (index/search/memory)
 logsight --bench-window big.log        # measure real cold start, print, exit
@@ -39,14 +47,28 @@ You can also drop a file onto the window, or use **Open**.
 `logsight.toml` is picked up automatically from next to the exe, then from the current
 directory (override with `--toml`); see `logsight.toml.example`.
 
+## Languages
+
+| | |
+|---|---|
+| shipped | English (`en`), Simplified Chinese (`zh-CN`) |
+| setting | `language` in `logsight.toml`, `--lang` on the command line, or the **language** dropdown in the top bar (applied immediately, no restart) |
+| `auto` | follows the OS UI language (`sys-locale`), falling back to `en` |
+| extra locales | drop `de.yml` (or `.yaml` / `.json` / `.toml`) into `locales/` next to the exe; it overrides the embedded strings per key, and any key you leave out falls back to English |
+
+Log content is never translated — only the interface.
+
+To see which strings are still hardcoded, run with `--lang en-XA`: every translated label
+becomes `[!!key!!]`, so anything that still reads like English is missing from the catalogue.
+
 ## UI
 
 | Area | Contents |
 |------|----------|
-| top bar | Open · file name + size · search box · `Aa` (case) · `.*` (regex) · only matches · follow · reload rules |
-| filter bar | `all` + `ERROR / WARN / INFO / DEBUG / TRACE / OTHER` chips with line counts |
+| top bar | Open · file name + size · search box · `Aa` (case) · `.*` (regex) · only matches · follow · reload rules · **language** · **encoding** |
+| filter bar | `all` + `ERROR / WARN / INFO / DEBUG / TRACE / OTHER` chips with line counts, rule errors, notices |
 | main area | line numbers + virtual scroll; level colours; timestamps grey; JSON keys/strings/numbers coloured; ERROR rows have a dark red background and a red bar on the left |
-| status bar | current line / visible rows · encoding · index progress or index time · match count + scan time · working set / private memory |
+| status bar | current line / visible rows · encoding + `auto-detected`/`manual` · index progress or index time · match count + scan time · working set / private memory |
 
 Shortcuts: `Ctrl+O` open · `Ctrl+F` focus search · `Ctrl+R` reload rules · `Esc` clear search.
 Scrolling, `PageUp/PageDown`, `Home/End` work as usual.
@@ -59,7 +81,10 @@ highlighted in place.
 ## Configuration
 
 ```toml
-# logsight.toml — user rules are applied before the built-in ones, so they win
+# logsight.toml — one file for settings and highlight rules
+language = "auto"        # auto | en | zh-CN | any locale in locales/
+
+# user rules are applied before the built-in ones, so they win
 [[rules]]
 name = "level"
 pattern = '\b(ERROR|FATAL)\b'
@@ -99,9 +124,17 @@ indexer thread scans the mapping with `memchr` and appends to the index.
 - **Growth**: the thread is re-pointed at a fresh mapping via `set_data`. Before indexing the
   tail it rolls back the previously unterminated last line, so a growing file never shows
   duplicated line numbers. **Truncation/rotation** resets the index.
-- Encoding is detected once from a 64 KiB sample: BOM, then a UTF-16 heuristic for BOM-less
-  files, then UTF-8 validity → GBK. Decoding is per visible line (`Cow<str>`), never for the
-  whole file.
+- Encoding is detected once from a 64 KiB sample, in this order: **BOM** (UTF-8 / UTF-16LE / UTF-16BE)
+  → **NUL-density UTF-16** (a BOM-less UTF-16 ASCII log is byte-valid UTF-8 full of NULs, so
+  this check has to run before the UTF-8 one) → **UTF-8** validity over whole lines, tolerating a
+  couple of damaged bytes (a UTF-8 log with one corrupt byte must not be re-labelled as a legacy
+  code page and turn into mojibake) → **`chardetng`** (GBK/GB18030, Big5, Shift_JIS, Latin-1 …) →
+  **UTF-8 lossy** as the last resort. Decoding is per visible line (`Cow<str>`), never for the whole
+  file.
+- The **encoding dropdown** overrides the guess for the current file. Re-decoding is free because
+  the index stores byte offsets; only a change of newline width (UTF-16 ↔ everything else)
+  invalidates line boundaries, and only then is the index rebuilt. The status bar always says which
+  encoding is in use and whether it was detected or chosen.
 
 ### Rendering (`src/render.rs`, `src/main.rs`)
 
@@ -133,6 +166,38 @@ from the previous offset. Searches are *not* re-run automatically on append (the
 "file grew — results stale"), because re-scanning gigabytes on every append would be worse than
 useless.
 
+### Internationalisation (`src/i18n.rs`, `locales/`)
+
+`rust-i18n` embeds `locales/en.yml` and `locales/zh-CN.yml` at compile time (`i18n!("locales")`,
+`fallback = "en"`), so the binary always has a complete catalogue. At startup a `locales/`
+directory next to the exe is loaded on top, which is how a translation ships without a rebuild.
+
+- every user-visible string is `i18n::tr("key")` or `i18n::tr_args("key", &[("name", value)])`;
+  keys, not English sentences, are the lookup ids
+- placeholders are named (`{count}`, `{path}`) and substituted by name, so a translation may move
+  them around; there is no string concatenation anywhere in the UI
+- lookup order per key: runtime override for the active locale → runtime override `en` → embedded
+  locale → embedded `en`. A key that exists nowhere renders as itself, never as a panic
+- resolution order for the locale: `language` setting (`logsight.toml` / `--lang` / dropdown) →
+  system language via `sys-locale` → `en`. Regional tags are matched by primary subtag
+  (`zh-Hant-TW` → `zh-CN`)
+- switching a language takes effect on the next frame; only the row-galley cache is dropped
+  (the "N bytes not shown" note is translated and lives inside a cached galley)
+- `--lang en-XA` is a pseudo-locale: every string becomes `[!!key!!]`, which exposes any label
+  that is still hardcoded
+
+### Fonts (`src/fonts.rs`, `assets/fonts/`)
+
+Noto Sans Mono CJK SC Regular (OFL 1.1, `assets/fonts/LICENSE`) is embedded with
+`include_bytes!` and registered as the **primary face of both** the monospace and the
+proportional family, with egui's built-in fonts left behind it as fallbacks. One monospaced
+face for everything means Chinese/Japanese/Korean, Cyrillic and Latin log text all keep the
+same cell grid, so columns still line up when a file mixes scripts.
+
+Cost: the font is ~15.6 MB of the executable. The alternative — a separate UI sans face — would
+have added another ~16 MB for no gain in log alignment, so it is not shipped (see the size note
+below).
+
 ## Performance
 
 Measured on the development machine: **i7-13700, 64 GB RAM, Windows, NVMe**.
@@ -141,12 +206,19 @@ File: `scripts/gen_log.py --size 1GB` → 1,073,741,824 bytes, **6,520,152 lines
 
 | # | Metric | Target | Measured (median of 3) | Result |
 |---|--------|--------|------------------------|--------|
-| 1 | cold start → first interactive frame (real window) | < 1.5 s | **0.12–0.32 s** warm; 0.47 s on the first launch right after the build | pass |
-| 2 | full index of 1 GB | < 6 s | **0.71 s** (0.65–0.89 s) | pass |
-| 3 | literal search, 1 GB (`ERROR`, case-insensitive) | < 3 s | **0.94 s** (0.83–1.08 s) → 990 028 hits | pass |
-| 3b | regex search, 1 GB (`\b(ERROR\|WARN)\b`) | progress + cancellable | **0.43 s** (0.38–0.53 s) → 1 392 360 hits | pass |
-| 4 | peak memory | < 400 MB | **50 MB private commit** (app allocations); 1 063 MB working set, of which ~1 024 MB is the mmap'd file | see note |
-| 5 | scrolling 10 000 rows | no visible stutter | p50 **7.0 ms**, p95 **8–12 ms**, max **15.4 ms** per frame; 250/250 frames under 16.7 ms (60 fps) | pass |
+| 1 | cold start → first interactive frame (real window, font load included) | < 1.5 s | **0.115 s** (0.112–0.116 s; v1: 0.19–0.32 s) | pass |
+| 2 | full index of 1 GB | < 6 s | **0.44 s** (0.438–0.440 s; v1: 0.80–0.85 s) | pass |
+| 3 | literal search, 1 GB (`ERROR`, case-insensitive) | < 3 s | **0.64 s** (0.634–0.655 s; v1: 1.04–1.05 s) → 990 028 hits | pass |
+| 3b | regex search, 1 GB (`\b(ERROR\|WARN)\b`) | progress + cancellable | **0.28 s** (0.283–0.291 s; v1: 0.46–0.53 s) → 1 392 360 hits | pass |
+| 4 | peak memory | < 400 MB | **49 MB private commit** (v1: 49 MB); 1 063 MB working set, of which ~1 024 MB is the mmap'd file | see note |
+| 5 | scrolling 10 000 rows | no visible stutter | p50 **6.98 ms**, p95 **7.3 ms**, max **13.9 ms** per frame (v1: p50 7.0, p95 8–12, max 15.4); 5 208 rows/s | pass |
+| 6 | release executable | ≤ 30 MB | **24.1 MB** (25 309 696 bytes; v1: 7.2 MB) — 16.0 MB of it is the embedded CJK font | pass |
+
+The numbers above are from the i18n/encoding build and are compared against the v1 record in
+[`docs/bench.txt`](docs/bench.txt) on the same machine and the same 1 GB file: every re-measured
+path is at or below the v1 figure, so the "no performance regression (±15 %)" budget is not
+consumed. The one real cost of this change is the executable size: 15.6 MB of font buys
+CJK/Cyrillic coverage without depending on system fonts.
 
 Extras printed by `--bench`:
 
@@ -194,11 +266,38 @@ cargo test
 - `tests/index.rs` — offsets and line numbers, CRLF, final line without newline, empty file,
   blank lines, huge single line, 64-line block boundaries, partially built index
 - `tests/encoding.rs` — UTF-8 (plain/BOM/multibyte), UTF-16LE, UTF-16BE, GBK detection + decode
+- `tests/encoding_fixtures.rs` — generated-in-memory fixtures for every supported encoding
+  (UTF-8 ± BOM, UTF-16LE/BE ± BOM, GBK, Big5, Shift_JIS, Windows-1252), mixed-script UTF-8,
+  invalid bytes → `U+FFFD`, a multi-byte character cut at a line boundary, a sample cut inside a
+  character, manual override re-decoding without an index rebuild, and "no encoding panics on
+  arbitrary bytes"
+- `tests/i18n.rs` — en/zh-CN key sets must match exactly, placeholder sets must match per key,
+  every key must resolve in every locale (never fall through to the key itself), the `en-XA`
+  pseudo-locale, per-key fallback to English for a partial community translation, language
+  resolution order, and `logsight.toml` settings round-trip
 - `tests/search.rs` — literal, regex, case sensitivity, only-matching ∩ level filter,
   cancellation, progress, invalid regex
 - `tests/levels.rs` — keyword classification for all levels and real formats, prefix limit,
   counts/labels
-- inline `#[cfg(test)]` unit tests in `file.rs`, `search.rs`, `highlight.rs`, `render.rs`
+- inline `#[cfg(test)]` unit tests in `file.rs`, `search.rs`, `highlight.rs`, `render.rs`,
+  `i18n.rs` (placeholder substitution, locale matching, pseudo-locale), `config.rs`
+  (settings read/write keeps rule comments) and `fonts.rs` (the bundled font has CJK, Cyrillic and
+  Latin glyphs, and a full-width CJK glyph is exactly two Latin cells wide)
+
+## Adding a language
+
+1. Copy `locales/en.yml` to `locales/<tag>.yml` (BCP 47: `de`, `pt-BR`, `zh-TW` …). The
+   `_version: 1` line and the key names stay as they are; translate only the values.
+2. Keep every `{placeholder}` that appears in the English value — the same name, any position.
+   `cargo test --test i18n` compares placeholder sets per key.
+3. Either rebuild with the file in `locales/` (it gets embedded), or drop the finished file into
+   a `locales/` folder next to `logsight.exe` and pick the language in the top bar. Runtime files
+   override the embedded ones key by key; anything you leave out falls back to English.
+4. Run `cargo test --test i18n` — it fails if a key is missing, extra, or has a mismatched
+   placeholder set. See [CONTRIBUTING.md](CONTRIBUTING.md) for the full flow.
+
+To find strings that are not in the catalogue yet, run `logsight --lang en-XA`: every translated
+label is replaced by `[!!key!!]`, so any remaining readable English is a hardcoded string.
 
 ## Known limitations
 
@@ -212,10 +311,19 @@ cargo test
   bold variant and no bold font file is shipped.
 - Level classification only looks at the first 160 bytes of a line, so a format that puts the
   level at the very end of a long line is counted as OTHER.
-- Encoding detection is heuristic: a GBK file whose bytes happen to be valid UTF-8 will be shown
-  as UTF-8. UTF-16 without a BOM is detected from NUL-byte density.
-- For UTF-16/GBK files, in-line search highlighting works on the decoded UTF-8 text while the
-  search itself scans raw bytes; a GBK match can therefore be reported on a line but not
-  highlighted at the exact byte offset.
+- Encoding detection is heuristic: a GBK file whose bytes happen to be valid UTF-8 is shown as
+  UTF-8, and a very short sample can be ambiguous. The encoding dropdown overrides the guess for
+  the current file without touching the index (except when the newline width changes).
+- For UTF-16/GBK/Big5/Shift_JIS files, in-line search highlighting works on the decoded UTF-8 text
+  while the search itself scans raw bytes; a CJK match can therefore be reported on a line but not
+  highlighted at the exact byte offset. Searching for CJK text inside a legacy-encoded file only
+  matches if the query bytes equal the file's bytes (UTF-8 query vs GBK file does not match).
+- The bundled face is Noto Sans Mono CJK SC only. Arabic/Hebrew render with the right glyphs but
+  **no bidi reordering** (egui lays text out left to right), and Thai/Devanagari may be missing
+  glyphs entirely; both fall back to egui's fonts or to tofu.
+- The translation catalogue is small and hand-written; `zh-CN` is the only translated locale, and
+  new UI strings must be added to both files (the key-alignment test enforces it).
+- Two-thirds of the executable is the embedded CJK font, which is the price of "no missing glyphs
+  and no system font dependency"
 - The memory mapped file counts towards the process working set (see the memory note above).
 - `panic = "abort"` is used for release builds; a panic kills the process instead of unwinding.

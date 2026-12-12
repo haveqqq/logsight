@@ -31,21 +31,47 @@ const PUBLISH_BYTES: usize = 1 << 20;
 
 // ---------------------------------------------------------------- encoding
 
+/// How many leading bytes are sampled for encoding detection.
+pub const SAMPLE_BYTES: usize = 64 * 1024;
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Encoding {
     Utf8,
     Utf16Le,
     Utf16Be,
     Gbk,
+    Big5,
+    ShiftJis,
+    Windows1252,
+    /// Anything else `chardetng` reports (EUC-KR, EUC-JP, ISO-8859-x, …). Kept
+    /// as-is so those files still decode correctly instead of turning into
+    /// windows-1252 mojibake. Equality is by pointer, which is stable because
+    /// `encoding_rs` hands out one static per encoding.
+    Other(&'static encoding_rs::Encoding),
 }
 
 impl Encoding {
-    pub const fn name(self) -> &'static str {
+    /// The encodings offered in the UI dropdown (plus "auto" = detection).
+    pub const CHOICES: [Encoding; 7] = [
+        Encoding::Utf8,
+        Encoding::Utf16Le,
+        Encoding::Utf16Be,
+        Encoding::Gbk,
+        Encoding::Big5,
+        Encoding::ShiftJis,
+        Encoding::Windows1252,
+    ];
+
+    pub fn name(self) -> &'static str {
         match self {
             Encoding::Utf8 => "UTF-8",
             Encoding::Utf16Le => "UTF-16LE",
             Encoding::Utf16Be => "UTF-16BE",
             Encoding::Gbk => "GBK",
+            Encoding::Big5 => "Big5",
+            Encoding::ShiftJis => "Shift_JIS",
+            Encoding::Windows1252 => "Windows-1252",
+            Encoding::Other(e) => e.name(),
         }
     }
 
@@ -71,6 +97,10 @@ impl Encoding {
                 encoding_rs::UTF_16BE.decode_without_bom_handling(&bytes[..end]).0
             }
             Encoding::Gbk => encoding_rs::GBK.decode_without_bom_handling(bytes).0,
+            Encoding::Big5 => encoding_rs::BIG5.decode_without_bom_handling(bytes).0,
+            Encoding::ShiftJis => encoding_rs::SHIFT_JIS.decode_without_bom_handling(bytes).0,
+            Encoding::Windows1252 => encoding_rs::WINDOWS_1252.decode_without_bom_handling(bytes).0,
+            Encoding::Other(e) => e.decode_without_bom_handling(bytes).0,
         };
         match s.strip_prefix('\u{feff}') {
             Some(rest) if rest.len() != s.len() => Cow::Owned(rest.to_string()),
@@ -78,9 +108,17 @@ impl Encoding {
         }
     }
 
-    /// Detect from a leading sample. BOM first, then a UTF-16 heuristic for
-    /// BOM-less files, then UTF-8 validity (GBK if the bytes are not UTF-8).
+    /// Detect the encoding of a leading sample.
+    ///
+    /// Order: BOM, NUL-density UTF-16 (BOM-less files), strict UTF-8 on whole
+    /// lines, `chardetng`, then UTF-8 with replacement characters. The UTF-16
+    /// step has to come before the UTF-8 check because BOM-less UTF-16 ASCII is
+    /// byte-valid UTF-8 full of NULs, i.e. the check would happily mis-claim it.
     pub fn detect(sample: &[u8]) -> Encoding {
+        let sample = &sample[..sample.len().min(SAMPLE_BYTES)];
+        if sample.is_empty() {
+            return Encoding::Utf8;
+        }
         if sample.starts_with(&[0xEF, 0xBB, 0xBF]) {
             return Encoding::Utf8;
         }
@@ -90,35 +128,121 @@ impl Encoding {
         if sample.starts_with(&[0xFE, 0xFF]) {
             return Encoding::Utf16Be;
         }
-        let pairs = sample.len() / 2;
-        if pairs >= 4 {
-            let mut le = 0usize;
-            let mut be = 0usize;
-            for c in sample.chunks_exact(2).take(4096) {
-                if c[1] == 0 && c[0] != 0 {
-                    le += 1;
-                } else if c[0] == 0 && c[1] != 0 {
-                    be += 1;
+        if let Some(enc) = utf16_from_nul_density(sample) {
+            return enc;
+        }
+        // Only whole lines: a sample that ends mid-character must not make a
+        // UTF-8 file look invalid.
+        let sample = whole_lines(sample);
+        if utf8_like(sample) {
+            return Encoding::Utf8;
+        }
+        if let Some(enc) = guess(sample) {
+            return enc;
+        }
+        Encoding::Utf8
+    }
+}
+
+/// Up to and including the last newline (the caller's sample is an arbitrary
+/// byte cut, not a line boundary).
+fn whole_lines(sample: &[u8]) -> &[u8] {
+    match memchr::memrchr(b'\n', sample) {
+        Some(i) => &sample[..=i],
+        None => sample,
+    }
+}
+
+/// Is this sample UTF-8, allowing for a little damage?
+///
+/// A log written by a UTF-8 program can contain a few corrupt bytes (a killed
+/// writer, a binary blob injected mid-line). Re-labelling the whole file as a
+/// legacy code page then turns every CJK/Cyrillic character into mojibake,
+/// which is a much worse failure than a couple of U+FFFD. Legacy CJK text, on
+/// the other hand, has almost no valid UTF-8 sequences: nearly every high byte
+/// is part of an invalid one.
+fn utf8_like(sample: &[u8]) -> bool {
+    let bad = invalid_utf8_bytes(sample);
+    if bad == 0 {
+        return true;
+    }
+    if bad <= 2 {
+        return true;
+    }
+    let high = sample.iter().filter(|b| **b >= 0x80).count();
+    bad * 20 <= high
+}
+
+/// Total length of the invalid UTF-8 sequences in `bytes`. A truncated
+/// sequence at the very end is ignored: it is a cut, not a verdict.
+fn invalid_utf8_bytes(bytes: &[u8]) -> usize {
+    let mut pos = 0usize;
+    let mut bad = 0usize;
+    while pos < bytes.len() {
+        match std::str::from_utf8(&bytes[pos..]) {
+            Ok(_) => break,
+            Err(e) => {
+                pos += e.valid_up_to();
+                match e.error_len() {
+                    Some(n) => {
+                        bad += n;
+                        pos += n;
+                    }
+                    None => break,
                 }
             }
-            let n = pairs.min(4096);
-            if le * 4 > n * 3 {
-                return Encoding::Utf16Le;
-            }
-            if be * 4 > n * 3 {
-                return Encoding::Utf16Be;
-            }
-        }
-        // Not valid UTF-8 -> assume a legacy CJK code page.
-        let lossy = String::from_utf8_lossy(sample);
-        let bad = lossy.matches('\u{fffd}').count();
-        let trailing_partial = bad == 1 && lossy.ends_with('\u{fffd}');
-        if bad == 0 || trailing_partial {
-            Encoding::Utf8
-        } else {
-            Encoding::Gbk
         }
     }
+    bad
+}
+
+/// BOM-less UTF-16: ASCII-dominated UTF-16 leaves a NUL in every other byte.
+fn utf16_from_nul_density(sample: &[u8]) -> Option<Encoding> {
+    let pairs = sample.len() / 2;
+    if pairs < 4 {
+        return None;
+    }
+    let n = pairs.min(4096);
+    let (mut le, mut be) = (0usize, 0usize);
+    for c in sample.chunks_exact(2).take(n) {
+        if c[1] == 0 && c[0] != 0 {
+            le += 1;
+        } else if c[0] == 0 && c[1] != 0 {
+            be += 1;
+        }
+    }
+    if le * 4 > n * 3 {
+        Some(Encoding::Utf16Le)
+    } else if be * 4 > n * 3 {
+        Some(Encoding::Utf16Be)
+    } else {
+        None
+    }
+}
+
+/// Statistical guess for single-byte / legacy CJK text.
+fn guess(sample: &[u8]) -> Option<Encoding> {
+    let mut detector =
+        chardetng::EncodingDetector::new(chardetng::Iso2022JpDetection::Allow);
+    detector.feed(sample, true);
+    let enc = detector.guess(None, chardetng::Utf8Detection::Allow);
+    Some(if enc == encoding_rs::UTF_8 {
+        Encoding::Utf8
+    } else if enc == encoding_rs::UTF_16LE {
+        Encoding::Utf16Le
+    } else if enc == encoding_rs::UTF_16BE {
+        Encoding::Utf16Be
+    } else if enc == encoding_rs::GBK || enc == encoding_rs::GB18030 {
+        Encoding::Gbk
+    } else if enc == encoding_rs::BIG5 {
+        Encoding::Big5
+    } else if enc == encoding_rs::SHIFT_JIS {
+        Encoding::ShiftJis
+    } else if enc == encoding_rs::WINDOWS_1252 {
+        Encoding::Windows1252
+    } else {
+        Encoding::Other(enc)
+    })
 }
 
 // -------------------------------------------------------------------- mmap
@@ -154,7 +278,11 @@ pub struct Source {
     pub file: File,
     pub data: Arc<Mapped>,
     pub len: u64,
+    /// Encoding used to decode right now: `detected` unless the user overrode it.
     pub enc: Encoding,
+    /// What detection concluded at open time, so switching back to "auto"
+    /// does not have to re-read the file.
+    pub detected: Encoding,
 }
 
 impl Source {
@@ -163,13 +291,14 @@ impl Source {
         let file = File::open(&path)?;
         let len = file.metadata()?.len();
         let data = Arc::new(map_file(&file, len)?);
-        let enc = Encoding::detect(&data[..data.len().min(64 * 1024)]);
+        let enc = Encoding::detect(&data[..data.len().min(SAMPLE_BYTES)]);
         Ok(Source {
             path,
             file,
             data,
             len,
             enc,
+            detected: enc,
         })
     }
 
