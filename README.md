@@ -5,7 +5,7 @@
 <h1 align="center">LogSight</h1>
 
 <p align="center">
-  A fast, read-only log viewer for 1 GB+ files — Rust + egui, single executable.
+  面向 1 GB 以上日志的极速只读查看器 —— Rust + egui，单文件可执行程序。
 </p>
 
 <p align="center">
@@ -15,25 +15,22 @@
 </p>
 
 <p align="center">
-  English | <a href="README.zh-CN.md">简体中文</a>
+  简体中文 | <a href="README.en.md">English</a>
 </p>
-It borrows only the "big file + log colouring" half of something like EmEditor — it is a
-viewer, not an editor.
 
-- **mmap open** — the file is never read into memory; first frame is up in ~0.3–0.5 s
-- **sparse line index** built in the background while you can already scroll
-- only visible rows are decoded, highlighted and laid out (galley cache, no re-shaping)
-- level filters with counts, literal/regex search, "only matching lines", follow-tail
-- syslog / logback / Python / JSONL highlighting, `logsight.toml` for extra rules
-- single executable, no runtime dependencies
-- **English / 简体中文 UI** — switches instantly, follows the system language by default, and
-  takes community translations from a `locales/` folder next to the exe (no rebuild)
-- **bundled Noto Sans Mono CJK SC** (OFL 1.1): Latin, Cyrillic, Chinese, Japanese and Korean
-  logs render without tofu boxes and stay column-aligned
-- encoding detection with a manual override: UTF-8, UTF-16LE/BE, GBK, Big5, Shift_JIS,
-  Windows-1252; invalid bytes become `U+FFFD` instead of dropping a line
+它只取了 EmEditor 这类工具里“大文件 + 日志着色”的那一半——它是查看器，不是编辑器。
 
-## Build
+- **mmap 打开** —— 文件从不读进内存；首帧约 0.3–0.5 秒出现
+- **稀疏行索引** 在后台构建，构建期间已经可以滚动
+- 只解码、着色、排版可见行（galley 缓存，不重复排版）
+- 级别过滤（带计数）、字面/正则搜索、“仅匹配行”、跟随尾部
+- 内置 syslog / logback / Python / JSONL 高亮，可用 `logsight.toml` 追加规则
+- 单文件可执行，无运行时依赖
+- **英文 / 简体中文界面** —— 即时切换，默认跟随系统语言，可从 exe 旁的 `locales/` 目录加载社区翻译（无需重新编译）
+- **内置 Noto Sans Mono CJK SC**（OFL 1.1）：拉丁、西里尔、中文、日文、韩文日志都不会出现方块，且保持等宽列对齐
+- 编码自动识别，也可手动覆盖：UTF-8、UTF-16LE/BE、GBK、Big5、Shift_JIS、Windows-1252；非法字节替换为 `U+FFFD`，不会丢整行
+
+## 构建
 
 ```sh
 cargo build --release
@@ -41,66 +38,62 @@ cargo build --release
 ./target/release/logsight                # macOS / Linux
 ```
 
-Artifact: `target/release/logsight.exe` (~24 MB, of which ~16 MB is the embedded CJK font).
-Requires Rust 1.95+ (edition 2021). Windows is the primary target; the code has no
-Windows-only logic except the RSS probe, which has a Linux fallback and degrades to "n/a"
-elsewhere.
+产物：`target/release/logsight.exe`（约 24 MB，其中约 16 MB 是内嵌的中日韩字体）。
+需要 Rust 1.95+（edition 2021）。Windows 是主要目标平台；除 RSS 读取外没有 Windows 专属逻辑，
+Linux 有回退实现，其它平台显示 "n/a"。
 
-## Run
+## 运行
 
 ```sh
-logsight big.log                       # open the viewer
-logsight --toml rules.toml big.log     # extra highlight rules
-logsight --lang zh-CN big.log          # force the UI language (auto | en | zh-CN | en-XA)
-logsight --follow app.log              # start in follow-tail mode
-logsight --bench big.log               # headless benchmark (index/search/memory)
-logsight --bench-window big.log        # measure real cold start, print, exit
-logsight --bench-scroll big.log        # scroll 10 000 rows, print frame timings, exit
+logsight big.log                       # 打开查看器
+logsight --toml rules.toml big.log     # 追加高亮规则
+logsight --lang zh-CN big.log          # 强制界面语言（auto | en | zh-CN | en-XA）
+logsight --follow app.log              # 以跟随尾部模式启动
+logsight --bench big.log               # 无头基准（索引/搜索/内存）
+logsight --bench-window big.log        # 测量真实冷启动，打印后退出
+logsight --bench-scroll big.log        # 滚动 10 000 行，打印每帧耗时后退出
 ```
 
-You can also drop a file onto the window, or use **Open**.
+也可以把文件拖进窗口，或点击 **打开**。
 
-`logsight.toml` is picked up automatically from next to the exe, then from the current
-directory (override with `--toml`); see `logsight.toml.example`.
+`logsight.toml` 会先找 exe 同目录，再找当前目录（可用 `--toml` 覆盖）；示例见 `logsight.toml.example`。
 
-## Languages
+## 界面语言
 
 | | |
 |---|---|
-| shipped | English (`en`), Simplified Chinese (`zh-CN`) |
-| setting | `language` in `logsight.toml`, `--lang` on the command line, or the **language** dropdown in the top bar (applied immediately, no restart) |
-| `auto` | follows the OS UI language (`sys-locale`), falling back to `en` |
-| extra locales | drop `de.yml` (or `.yaml` / `.json` / `.toml`) into `locales/` next to the exe; it overrides the embedded strings per key, and any key you leave out falls back to English |
+| 已内置 | 英文（`en`）、简体中文（`zh-CN`） |
+| 设置方式 | `logsight.toml` 的 `language`、命令行 `--lang`，或顶栏的**语言**下拉（立即生效，无需重启） |
+| `auto` | 跟随操作系统界面语言（`sys-locale`），找不到则回退 `en` |
+| 额外语言 | 把 `de.yml`（或 `.yaml` / `.json` / `.toml`）放进 exe 旁的 `locales/`；它按键覆盖内置词条，未提供的键回退英文 |
 
-Log content is never translated — only the interface.
+日志内容永远不翻译——只翻译界面。
 
-To see which strings are still hardcoded, run with `--lang en-XA`: every translated label
-becomes `[!!key!!]`, so anything that still reads like English is missing from the catalogue.
+想看还有哪些字符串没抽出来，用 `--lang en-XA` 运行：所有已翻译的标签会变成 `[!!key!!]`，
+仍然显示英文的就是漏掉的硬编码。
 
-## UI
+## 界面
 
-| Area | Contents |
-|------|----------|
-| top bar | Open · file name + size · search box · `Aa` (case) · `.*` (regex) · only matches · follow · reload rules · **language** · **encoding** |
-| filter bar | `all` + `ERROR / WARN / INFO / DEBUG / TRACE / OTHER` chips with line counts, rule errors, notices |
-| main area | line numbers + virtual scroll; level colours; timestamps grey; JSON keys/strings/numbers coloured; ERROR rows have a dark red background and a red bar on the left |
-| status bar | current line / visible rows · encoding + `auto-detected`/`manual` · index progress or index time · match count + scan time · working set / private memory |
+| 区域 | 内容 |
+|------|------|
+| 顶栏 | 打开 · 文件名 + 大小 · 搜索框 · `Aa`（大小写） · `.*`（正则） · 仅匹配 · 跟随 · 重载规则 · **语言** · **编码** |
+| 过滤条 | `全部` + `ERROR / WARN / INFO / DEBUG / TRACE / OTHER` 芯片（带行数）、规则错误、提示 |
+| 主区域 | 行号 + 虚拟滚动；级别着色；时间戳灰色；JSON 键/字符串/数字着色；ERROR 行深红底、左侧红条 |
+| 状态栏 | 当前行 / 可见行 · 编码 + `自动识别`/`手动` · 索引进度或耗时 · 匹配数 + 扫描耗时 · 工作集 / 私有内存 |
 
-Shortcuts: `Ctrl+O` open · `Ctrl+F` focus search · `Ctrl+R` reload rules · `Esc` clear search.
-Scrolling, `PageUp/PageDown`, `Home/End` work as usual.
+快捷键：`Ctrl+O` 打开 · `Ctrl+F` 聚焦搜索 · `Ctrl+R` 重载规则 · `Esc` 清空搜索。
+滚动、`PageUp/PageDown`、`Home/End` 按常规工作。
 
-Typing in the search box triggers a debounce-free scan of the whole file; while it runs the
-status bar shows progress and the result replaces the previous one (the previous scan is
-cancelled). With **only matches** off, matching lines stay where they are and the hits are
-highlighted in place.
+在搜索框输入会立即触发全文件扫描（无防抖）；扫描期间状态栏显示进度，结果会替换上一次结果
+（上一次扫描被取消）。关闭**仅匹配行**时，匹配行留在原位，命中处就地高亮。
 
-## Configuration
+## 配置
 
 ```toml
-# logsight.toml — one file for settings and highlight rules
-language = "auto"        # auto | en | zh-CN | any locale in locales/
+# logsight.toml — 设置与高亮规则共用一个文件
+language = "auto"        # auto | en | zh-CN | locales/ 里的任意语言
 
-# user rules are applied before the built-in ones, so they win
+# 用户规则先于内置规则应用，因此会覆盖内置规则
 [[rules]]
 name = "level"
 pattern = '\b(ERROR|FATAL)\b'
@@ -112,150 +105,123 @@ name = "tenant"
 pattern = '\btenant=[a-z0-9-]+'
 color = "#7fd1ff"
 italic = true
-enabled = false          # optional, default true
+enabled = false          # 可选，默认 true
 ```
 
-Supported keys: `name`, `pattern` (regex), `color` (`#rrggbb` / `#rgb` / `#rrggbbaa`),
-`bold`, `italic`, `background`, `enabled`.
-A broken TOML file, a bad colour or an invalid regex shows a red message in the filter bar —
-built-in rules keep working, nothing panics. Built-in rules cover ISO/syslog/bracketed
-timestamps, level keywords, JSON keys/strings/numbers, UUIDs, IPs, Java thread+logger names,
-Python frames and quoted strings.
+支持的键：`name`、`pattern`（正则）、`color`（`#rrggbb` / `#rgb` / `#rrggbbaa`）、
+`bold`、`italic`、`background`、`enabled`。
+TOML 损坏、颜色非法或正则无效时，过滤条会显示红色提示——内置规则继续工作，不会崩溃。
+内置规则覆盖 ISO/syslog/方括号时间戳、级别关键字、JSON 键/字符串/数字、UUID、IP、
+Java 线程+logger 名、Python 栈帧与引号字符串。
 
-## Design
+## 设计
 
-### Open + index (`src/file.rs`)
+### 打开与索引（`src/file.rs`）
 
-`mmap` of the whole file (empty files are handled with an empty slice). Then one long-lived
-indexer thread scans the mapping with `memchr` and appends to the index.
+对整个文件做 `mmap`（空文件用空切片处理），随后一个长期存活的索引线程用 `memchr` 扫描映射并追加索引。
 
-- **Index granularity: one `u64` per 64 lines** (`LINES_PER_BLOCK`). Resolving line *n* reads
-  `starts[n/64]` and walks at most 63 newlines; memory for 1 GB / 6.5 M lines is **0.78 MB**
-  instead of 52 MB for a per-line index.
-- The indexer publishes `starts`/`total_lines`/`level counts` under one mutex every 1 MiB, so
-  the UI can scroll everything that is already indexed. Reading a line below `total_lines` is
-  always safe.
-- The same pass classifies the level of each line from its first 160 bytes and accumulates the
-  per-level counts shown on the filter chips (no separate counting pass).
-- **Growth**: the thread is re-pointed at a fresh mapping via `set_data`. Before indexing the
-  tail it rolls back the previously unterminated last line, so a growing file never shows
-  duplicated line numbers. **Truncation/rotation** resets the index.
-- Encoding is detected once from a 64 KiB sample, in this order: **BOM** (UTF-8 / UTF-16LE / UTF-16BE)
-  → **NUL-density UTF-16** (a BOM-less UTF-16 ASCII log is byte-valid UTF-8 full of NULs, so
-  this check has to run before the UTF-8 one) → **UTF-8** validity over whole lines, tolerating a
-  couple of damaged bytes (a UTF-8 log with one corrupt byte must not be re-labelled as a legacy
-  code page and turn into mojibake) → **`chardetng`** (GBK/GB18030, Big5, Shift_JIS, Latin-1 …) →
-  **UTF-8 lossy** as the last resort. Decoding is per visible line (`Cow<str>`), never for the whole
-  file.
-- The **encoding dropdown** overrides the guess for the current file. Re-decoding is free because
-  the index stores byte offsets; only a change of newline width (UTF-16 ↔ everything else)
-  invalidates line boundaries, and only then is the index rebuilt. The status bar always says which
-  encoding is in use and whether it was detected or chosen.
+- **索引粒度：每 64 行一个 `u64`**（`LINES_PER_BLOCK`）。定位第 *n* 行时读取 `starts[n/64]`，
+  然后最多走 63 个换行；1 GB / 650 万行的索引只占 **0.78 MB**，而不是逐行索引的 52 MB。
+- 索引线程每 1 MiB 在同一个互斥锁下发布 `starts`/`total_lines`/各级别计数，UI 可以滚动任何已索引区域。
+  读取 `total_lines` 以下的行始终是安全的。
+- 同一趟扫描会从每行前 160 字节判断级别并累计计数，供过滤芯片显示（不需要单独统计）。
+- **文件增长**：通过 `set_data` 把线程指向新的映射。索引新尾部之前会回滚上一次未终结的最后一行，
+  因此增长中的文件不会出现重复行号。**截断/轮转**会重置索引。
+- 编码只从 64 KiB 样本判断一次，顺序为：**BOM**（UTF-8 / UTF-16LE / UTF-16BE）
+  → **NUL 密度 UTF-16**（无 BOM 的 UTF-16 ASCII 日志在字节层面是合法 UTF-8、但充满 NUL，
+  所以必须排在 UTF-8 判断之前）→ **UTF-8** 整行校验（容忍少量坏字节：一条 UTF-8 日志里的单个坏字节
+  不能被误判成旧代码页而变成乱码）→ **`chardetng`**（GBK/GB18030、Big5、Shift_JIS、Latin-1 等）
+  → 最后回退 **UTF-8 lossy**。解码按可见行进行（`Cow<str>`），从不整文件解码。
+- **编码下拉**可覆盖当前文件的猜测。重新解码几乎无成本，因为索引存的是字节偏移；
+  只有换行宽度变化（UTF-16 ↔ 其它）才会让行边界失效，也只有那时才重建索引。
+  状态栏始终显示当前编码，以及它是自动识别还是手动选择。
 
-### Rendering (`src/render.rs`, `src/main.rs`)
+### 渲染（`src/render.rs`、`src/main.rs`）
 
-`ScrollArea::show_rows` gives only the visible row range. For each of those rows we slice the
-mmap, decode it, run the highlight rules, turn the result into a single `LayoutJob`
-(line-number gutter + styled runs + search-hit backgrounds + truncation note) and paint the
-resulting galley.
+`ScrollArea::show_rows` 只给出可见行范围。对每一行，从 mmap 切片、解码、跑高亮规则，
+生成单个 `LayoutJob`（行号槽 + 样式化片段 + 搜索命中底色 + 截断提示），再绘制 galley。
 
-- Galleys are cached in a 512-row FIFO keyed by `(cache epoch, line)`; the epoch is bumped when
-  rules, file or result set change. Scrolling back over rows never re-shapes them.
-- Lines longer than **8 KiB** are truncated for display with a `… (+N bytes not shown)` note,
-  so one pathological line cannot stall a frame.
-- Rows are uniform height (`font row height + 3`), which is what makes virtual scrolling exact.
+- Galley 缓存在 512 行 FIFO 中，键为 `(cache epoch, line)`；规则、文件或结果集变化时 epoch 递增。
+  来回滚动不会重新排版。
+- 超过 **8 KiB** 的行在显示时截断，并附 `… (+N bytes not shown)` 提示，避免单条病态长行卡住一帧。
+- 行高固定（`字体行高 + 3`），这是虚拟滚动能精确工作的前提。
 
-### Search (`src/search.rs`)
+### 搜索（`src/search.rs`）
 
-One scanning thread per query, cancellable:
+每个查询一个可取消的扫描线程：
 
-- line walk via `memchr` (no per-line allocation, no `String` for the file)
-- literal case-sensitive: `memchr::memmem` (SIMD)
-- literal case-insensitive: `memchr2` on the ASCII-folded first byte + `eq_ignore_ascii_case`
-- regex: `regex::bytes` with `case_insensitive`, so invalid UTF-8 (GBK) cannot break a scan
-- progress is published and the cancel flag polled every 1 MiB
-- the same pass builds the visible-line list for the level chips, so "only matches" +
-  level filter is one scan, not two
+- 用 `memchr` 行走换行（不按行分配，不为整个文件建 `String`）
+- 字面量、区分大小写：`memchr::memmem`（SIMD）
+- 字面量、忽略大小写：对首字节做 ASCII 折叠后用 `memchr2` + `eq_ignore_ascii_case`
+- 正则：`regex::bytes` + `case_insensitive`，因此非法 UTF-8（GBK）不会中断扫描
+- 进度按 1 MiB 发布，同一间隔轮询取消标志
+- 同一趟扫描顺便构建级别芯片所需的可见行列表，所以“仅匹配” + 级别过滤只扫一次
 
-Follow-tail uses `notify`; on a modify event the file is re-mapped and the indexer continues
-from the previous offset. Searches are *not* re-run automatically on append (the status shows
-"file grew — results stale"), because re-scanning gigabytes on every append would be worse than
-useless.
+跟随尾部使用 `notify`；收到修改事件后重新映射文件，索引线程从上次偏移继续。
+追加内容时**不会**自动重跑搜索（状态栏显示“文件已增长——结果已过期”），
+因为在每次追加时重扫几 GB 比不做还糟。
 
-### Internationalisation (`src/i18n.rs`, `locales/`)
+### 国际化（`src/i18n.rs`、`locales/`）
 
-`rust-i18n` embeds `locales/en.yml` and `locales/zh-CN.yml` at compile time (`i18n!("locales")`,
-`fallback = "en"`), so the binary always has a complete catalogue. At startup a `locales/`
-directory next to the exe is loaded on top, which is how a translation ships without a rebuild.
+`rust-i18n` 在编译期嵌入 `locales/en.yml` 与 `locales/zh-CN.yml`（`i18n!("locales")`、
+`fallback = "en"`），因此二进制始终带完整词条。启动时还会加载 exe 旁的 `locales/` 目录，
+这就是“加翻译不用重新编译”的方式。
 
-- every user-visible string is `i18n::tr("key")` or `i18n::tr_args("key", &[("name", value)])`;
-  keys, not English sentences, are the lookup ids
-- placeholders are named (`{count}`, `{path}`) and substituted by name, so a translation may move
-  them around; there is no string concatenation anywhere in the UI
-- lookup order per key: runtime override for the active locale → runtime override `en` → embedded
-  locale → embedded `en`. A key that exists nowhere renders as itself, never as a panic
-- resolution order for the locale: `language` setting (`logsight.toml` / `--lang` / dropdown) →
-  system language via `sys-locale` → `en`. Regional tags are matched by primary subtag
-  (`zh-Hant-TW` → `zh-CN`)
-- switching a language takes effect on the next frame; only the row-galley cache is dropped
-  (the "N bytes not shown" note is translated and lives inside a cached galley)
-- `--lang en-XA` is a pseudo-locale: every string becomes `[!!key!!]`, which exposes any label
-  that is still hardcoded
+- 所有用户可见文案都走 `i18n::tr("key")` 或 `i18n::tr_args("key", &[("name", value)])`；
+  查找 id 是键，不是英文句子
+- 占位符具名（`{count}`、`{path}`），按名称替换，翻译可以调整顺序；UI 中没有任何字符串拼接
+- 每个键的查找顺序：当前语言的运行时覆盖 → `en` 运行时覆盖 → 内嵌当前语言 → 内嵌 `en`；
+  任何地方都不存在的键会原样显示，不会 panic
+- 语言解析顺序：`language` 设置（`logsight.toml` / `--lang` / 下拉）→ `sys-locale` 系统语言 → `en`；
+  地区标签按主子标签匹配（`zh-Hant-TW` → `zh-CN`）
+- 切换语言在下一帧生效；只丢弃行 galley 缓存（“未显示 N 字节”提示已翻译且位于缓存 galley 内）
+- `--lang en-XA` 是伪语言：所有字符串变成 `[!!key!!]`，用来暴露仍然硬编码的标签
 
-### Fonts (`src/fonts.rs`, `assets/fonts/`)
+### 字体（`src/fonts.rs`、`assets/fonts/`）
 
-Noto Sans Mono CJK SC Regular (OFL 1.1, `assets/fonts/LICENSE`) is embedded with
-`include_bytes!` and registered as the **primary face of both** the monospace and the
-proportional family, with egui's built-in fonts left behind it as fallbacks. One monospaced
-face for everything means Chinese/Japanese/Korean, Cyrillic and Latin log text all keep the
-same cell grid, so columns still line up when a file mixes scripts.
+Noto Sans Mono CJK SC Regular（OFL 1.1，`assets/fonts/LICENSE`）用 `include_bytes!` 嵌入，
+并注册为等宽与比例两个家族的**首选字体**，egui 内置字体留在其后作为回退。
+所有文字共用一套等宽字体，意味着中日韩、西里尔、拉丁日志都保持同一格宽，混排时列仍能对齐。
 
-Cost: the font is ~15.6 MB of the executable. The alternative — a separate UI sans face — would
-have added another ~16 MB for no gain in log alignment, so it is not shipped (see the size note
-below).
+代价：字体约占可执行文件的 15.6 MB。另一种方案是额外加一套 UI 无衬线字体，会再多约 16 MB，
+但对日志对齐没有收益，因此没有内置（见下方体积说明）。
 
-## Performance
+## 性能
 
-Measured on the development machine: **i7-13700, 64 GB RAM, Windows, NVMe**.
-File: `scripts/gen_log.py --size 1GB` → 1,073,741,824 bytes, **6,520,152 lines** (~165 B/line,
-5 % ERROR/WARN, every 20 000th line is 12 KB).
+在开发机上测得：**i7-13700、64 GB 内存、Windows、NVMe**。
+文件：`scripts/gen_log.py --size 1GB` → 1,073,741,824 字节，**6,520,152 行**（约 165 B/行，
+5% ERROR/WARN，每 20 000 行有一条 12 KB 的长行）。
 
-| # | Metric | Target | Measured (median of 3) | Result |
-|---|--------|--------|------------------------|--------|
-| 1 | cold start → first interactive frame (real window, font load included) | < 1.5 s | **0.115 s** (0.112–0.116 s; v1: 0.19–0.32 s) | pass |
-| 2 | full index of 1 GB | < 6 s | **0.44 s** (0.438–0.440 s; v1: 0.80–0.85 s) | pass |
-| 3 | literal search, 1 GB (`ERROR`, case-insensitive) | < 3 s | **0.64 s** (0.634–0.655 s; v1: 1.04–1.05 s) → 990 028 hits | pass |
-| 3b | regex search, 1 GB (`\b(ERROR\|WARN)\b`) | progress + cancellable | **0.28 s** (0.283–0.291 s; v1: 0.46–0.53 s) → 1 392 360 hits | pass |
-| 4 | peak memory | < 400 MB | **49 MB private commit** (v1: 49 MB); 1 063 MB working set, of which ~1 024 MB is the mmap'd file | see note |
-| 5 | scrolling 10 000 rows | no visible stutter | p50 **6.98 ms**, p95 **7.3 ms**, max **13.9 ms** per frame (v1: p50 7.0, p95 8–12, max 15.4); 5 208 rows/s | pass |
-| 6 | release executable | ≤ 30 MB | **24.1 MB** (25 309 696 bytes; v1: 7.2 MB) — 16.0 MB of it is the embedded CJK font | pass |
+| # | 指标 | 目标 | 实测（3 次中位数） | 结果 |
+|---|------|------|--------------------|------|
+| 1 | 冷启动 → 首帧可交互（真实窗口，含字体加载） | < 1.5 s | **0.115 s**（0.112–0.116 s；v1：0.19–0.32 s） | 通过 |
+| 2 | 1 GB 全量索引 | < 6 s | **0.44 s**（0.438–0.440 s；v1：0.80–0.85 s） | 通过 |
+| 3 | 1 GB 字面搜索（`ERROR`，忽略大小写） | < 3 s | **0.64 s**（0.634–0.655 s；v1：1.04–1.05 s）→ 990,028 命中 | 通过 |
+| 3b | 1 GB 正则搜索（`\b(ERROR\|WARN)\b`） | 有进度、可取消 | **0.28 s**（0.283–0.291 s；v1：0.46–0.53 s）→ 1,392,360 命中 | 通过 |
+| 4 | 峰值内存 | < 400 MB | **私有提交 49 MB**（v1：49 MB）；工作集 1,063 MB，其中约 1,024 MB 是 mmap 的文件 | 见说明 |
+| 5 | 滚动 10 000 行 | 无明显卡顿 | 每帧 p50 **6.98 ms**、p95 **7.3 ms**、最大 **13.9 ms**（v1：p50 7.0、p95 8–12、最大 15.4）；5,208 行/秒 | 通过 |
+| 6 | release 可执行文件 | ≤ 30 MB | **24.1 MB**（25,309,696 字节；v1：7.2 MB）——其中 16.0 MB 是内嵌中日韩字体 | 通过 |
 
-The numbers above are from the i18n/encoding build and are compared against the v1 record in
-[`docs/bench.txt`](docs/bench.txt) on the same machine and the same 1 GB file: every re-measured
-path is at or below the v1 figure, so the "no performance regression (±15 %)" budget is not
-consumed. The one real cost of this change is the executable size: 15.6 MB of font buys
-CJK/Cyrillic coverage without depending on system fonts.
+以上数字来自 i18n/编码版本，并与同一台机器、同一个 1 GB 文件上的 v1 记录对比
+（见 [`docs/bench.txt`](docs/bench.txt)）：每条重新测量的路径都不高于 v1，
+因此“无性能回退（±15%）”预算没有被消耗。这次变更唯一的真实代价是可执行文件体积：
+15.6 MB 字体换来中日韩/西里尔覆盖，且不依赖系统字体。
 
-Extras printed by `--bench`:
+`--bench` 还会打印：
 
-- `open (mmap)` — 0.1 ms
-- `first screen` — 12–17 ms to decode + highlight + lay out the first 60 rows through the real render
-  path (headless egui context, no GPU/window)
-- `index check` — **101 877 blocks × 64 lines verified, 0 mismatches**: every sparse block boundary
-  is checked to be strictly increasing and to span exactly 64 lines. This is the guard that would
-  catch a misaligned block table (a bug this check did catch during development: a duplicate
-  `starts[0]` entry shifted every block after the first publish, so high line numbers showed the
-  wrong text — see `tests/index.rs::block_offsets_stay_aligned_across_publish_boundaries`).
+- `open (mmap)` —— 0.1 ms
+- `first screen` —— 12–17 ms，走真实渲染路径解码 + 高亮 + 排版前 60 行（无头 egui 上下文，无 GPU/窗口）
+- `index check` —— **101,877 块 × 64 行全量校验，0 处不一致**：每个稀疏块边界都验证严格递增且恰好跨 64 行。
+  这条保护能捕获块表错位（开发中确实捕获过：重复的 `starts[0]` 让第一次发布之后的每个块都偏移，
+  高行号显示错误文本——见 `tests/index.rs::block_offsets_stay_aligned_across_publish_boundaries`）。
 
-Memory note (not a metric change): the working set includes every mmap page that was touched, which
-is why a 1 GB file at the end of an index+search run shows ~1 063 MB of "RSS" — those pages are
-reclaimable page cache, not app allocations. The number that corresponds to the "< 400 MB" intent
-(index in RAM plus everything else the process owns) is the private commit: **~50 MB**, of which the
-line index is 0.78 MB and the rest is dominated by the two search result vectors (990 k + 1.39 M
-hits × 8 bytes) and the egui context with its font atlas and galley cache. Both numbers are printed
-by `--bench` so the reader can judge without having to trust a single figure.
+内存说明（不是指标口径变化）：工作集包含所有被触摸过的 mmap 页，所以 1 GB 文件在索引+搜索结束后
+显示约 1,063 MB 的“RSS”——那些是可回收的页缓存，不是应用分配。
+对应“< 400 MB”意图（内存中的索引加进程自己拥有的全部）的数字是私有提交：**约 50 MB**，
+其中行索引 0.78 MB，其余主要是两个搜索结果向量（99 万 + 139 万命中 × 8 字节）
+以及 egui 上下文、字体图集与 galley 缓存。两个数字都由 `--bench` 打印，读者可自行判断，不必只信一个数。
 
-How the numbers were produced:
+数字的生成方式：
 
 ```sh
 python scripts/gen_log.py --size 1GB --out D:/tmp/logsight-bench.log
@@ -265,81 +231,62 @@ python scripts/gen_log.py --size 1GB --out D:/tmp/logsight-bench.log
 rm D:/tmp/logsight-bench.log
 ```
 
-`--bench` prints lines, mmap open time, index time, time to decode+highlight+lay out the first
-60 rows (headless egui, no GPU), literal and regex search times with hit counts, and memory.
-`--bench-window` opens a real window, prints `FIRST_FRAME_MS=` from process start to the first
-painted frame, then closes. `--bench-scroll` drives a synthetic scroll through 10 000 rows at
-40 rows/frame inside a real window and prints per-frame deltas — that path exercises exactly what a
-user does: new rows appear, get decoded, highlighted, laid out once, then come from the galley cache.
-The raw output of every run quoted above is in [`docs/bench.txt`](docs/bench.txt).
+`--bench` 打印行数、mmap 打开时间、索引时间、解码+高亮+排版前 60 行的时间（无头 egui，无 GPU）、
+字面与正则搜索时间及命中数、内存。`--bench-window` 打开真实窗口，打印从进程启动到首帧绘制的
+`FIRST_FRAME_MS=`，然后关闭。`--bench-scroll` 在真实窗口里以 40 行/帧滚动 10 000 行并打印每帧耗时——
+这条路径正是用户实际操作：新行出现、解码、高亮、排版一次，之后从 galley 缓存取用。
+上面引用的每次运行原始输出都在 [`docs/bench.txt`](docs/bench.txt)。
 
-## Tests
+## 测试
 
 ```sh
 cargo test
 ```
 
-- `tests/index.rs` — offsets and line numbers, CRLF, final line without newline, empty file,
-  blank lines, huge single line, 64-line block boundaries, partially built index
-- `tests/encoding.rs` — UTF-8 (plain/BOM/multibyte), UTF-16LE, UTF-16BE, GBK detection + decode
-- `tests/encoding_fixtures.rs` — generated-in-memory fixtures for every supported encoding
-  (UTF-8 ± BOM, UTF-16LE/BE ± BOM, GBK, Big5, Shift_JIS, Windows-1252), mixed-script UTF-8,
-  invalid bytes → `U+FFFD`, a multi-byte character cut at a line boundary, a sample cut inside a
-  character, manual override re-decoding without an index rebuild, and "no encoding panics on
-  arbitrary bytes"
-- `tests/i18n.rs` — en/zh-CN key sets must match exactly, placeholder sets must match per key,
-  every key must resolve in every locale (never fall through to the key itself), the `en-XA`
-  pseudo-locale, per-key fallback to English for a partial community translation, language
-  resolution order, and `logsight.toml` settings round-trip
-- `tests/search.rs` — literal, regex, case sensitivity, only-matching ∩ level filter,
-  cancellation, progress, invalid regex
-- `tests/levels.rs` — keyword classification for all levels and real formats, prefix limit,
-  counts/labels
-- inline `#[cfg(test)]` unit tests in `file.rs`, `search.rs`, `highlight.rs`, `render.rs`,
-  `i18n.rs` (placeholder substitution, locale matching, pseudo-locale), `config.rs`
-  (settings read/write keeps rule comments) and `fonts.rs` (the bundled font has CJK, Cyrillic and
-  Latin glyphs, and a full-width CJK glyph is exactly two Latin cells wide)
+- `tests/index.rs` —— 偏移与行号、CRLF、最后一行无换行、空文件、空行、超长单行、64 行块边界、部分构建的索引
+- `tests/encoding.rs` —— UTF-8（普通/BOM/多字节）、UTF-16LE、UTF-16BE、GBK 的识别与解码
+- `tests/encoding_fixtures.rs` —— 为所有支持编码生成内存 fixture（UTF-8 ± BOM、UTF-16LE/BE ± BOM、GBK、Big5、Shift_JIS、Windows-1252），
+  混合文字 UTF-8、非法字节 → `U+FFFD`、在行边界截断的多字节字符、在字符中间截断的样本、
+  手动覆盖后重新解码且不重建索引，以及“任意字节都不会让编码处理 panic”
+- `tests/i18n.rs` —— en/zh-CN 键集合必须完全一致、每个键的占位符集合必须一致、
+  每个键在每种语言都能解析（永不回退成键本身）、`en-XA` 伪语言、部分社区翻译按键回退英文、
+  语言解析顺序，以及 `logsight.toml` 设置往返
+- `tests/search.rs` —— 字面、正则、大小写、仅匹配 ∩ 级别过滤、取消、进度、非法正则
+- `tests/levels.rs` —— 所有级别与真实格式的关键字分类、前缀限制、计数/标签
+- `file.rs`、`search.rs`、`highlight.rs`、`render.rs`、`i18n.rs`（占位符替换、语言匹配、伪语言）、
+  `config.rs`（读写设置时保留规则注释）、`fonts.rs`（内置字体含中日韩/西里尔/拉丁字形，
+  全角中日韩字形恰好等于两个拉丁字符宽度）中的内联 `#[cfg(test)]` 单元测试
 
-## Adding a language
+## 新增一门语言
 
-1. Copy `locales/en.yml` to `locales/<tag>.yml` (BCP 47: `de`, `pt-BR`, `zh-TW` …). The
-   `_version: 1` line and the key names stay as they are; translate only the values.
-2. Keep every `{placeholder}` that appears in the English value — the same name, any position.
-   `cargo test --test i18n` compares placeholder sets per key.
-3. Either rebuild with the file in `locales/` (it gets embedded), or drop the finished file into
-   a `locales/` folder next to `logsight.exe` and pick the language in the top bar. Runtime files
-   override the embedded ones key by key; anything you leave out falls back to English.
-4. Run `cargo test --test i18n` — it fails if a key is missing, extra, or has a mismatched
-   placeholder set. See [CONTRIBUTING.md](CONTRIBUTING.md) for the full flow.
+1. 复制 `locales/en.yml` 为 `locales/<tag>.yml`（BCP 47：`de`、`pt-BR`、`zh-TW`……）。
+   `_version: 1` 与键名保持不变，只翻译值。
+2. 保留英文值里的每个 `{placeholder}` —— 名称相同，位置随意。
+   `cargo test --test i18n` 会逐键比较占位符集合。
+3. 要么把文件放进 `locales/` 重新编译（会被嵌入），要么把成品放进 `logsight.exe` 旁的 `locales/`
+   并在顶栏选择语言。运行时文件按键覆盖内置词条，未提供的回退英文。
+4. 运行 `cargo test --test i18n` —— 缺键、多键或占位符不一致都会失败。完整流程见 [CONTRIBUTING.md](CONTRIBUTING.md)。
 
-To find strings that are not in the catalogue yet, run `logsight --lang en-XA`: every translated
-label is replaced by `[!!key!!]`, so any remaining readable English is a hardcoded string.
+想找出尚未进入词条的字符串，用 `logsight --lang en-XA` 运行：所有已翻译标签变成 `[!!key!!]`，
+仍然可读的英文就是硬编码。
 
-## Known limitations
+## 已知限制
 
-- **No horizontal scrolling.** Rows wider than the window are clipped (and long lines are
-  truncated at 8 KiB). Deliberate: horizontal virtualisation would need per-line width
-  measurement of the whole file.
-- **No minimap, no editing, no wrap-long-lines** (out of scope for v1).
-- Follow-tail does not auto-rerun an active search/filter; the status bar marks results stale
-  until the query or a filter changes.
-- `bold` is rendered as a brightened colour, not a bolder face: egui's bundled monospace has no
-  bold variant and no bold font file is shipped.
-- Level classification only looks at the first 160 bytes of a line, so a format that puts the
-  level at the very end of a long line is counted as OTHER.
-- Encoding detection is heuristic: a GBK file whose bytes happen to be valid UTF-8 is shown as
-  UTF-8, and a very short sample can be ambiguous. The encoding dropdown overrides the guess for
-  the current file without touching the index (except when the newline width changes).
-- For UTF-16/GBK/Big5/Shift_JIS files, in-line search highlighting works on the decoded UTF-8 text
-  while the search itself scans raw bytes; a CJK match can therefore be reported on a line but not
-  highlighted at the exact byte offset. Searching for CJK text inside a legacy-encoded file only
-  matches if the query bytes equal the file's bytes (UTF-8 query vs GBK file does not match).
-- The bundled face is Noto Sans Mono CJK SC only. Arabic/Hebrew render with the right glyphs but
-  **no bidi reordering** (egui lays text out left to right), and Thai/Devanagari may be missing
-  glyphs entirely; both fall back to egui's fonts or to tofu.
-- The translation catalogue is small and hand-written; `zh-CN` is the only translated locale, and
-  new UI strings must be added to both files (the key-alignment test enforces it).
-- Two-thirds of the executable is the embedded CJK font, which is the price of "no missing glyphs
-  and no system font dependency"
-- The memory mapped file counts towards the process working set (see the memory note above).
-- `panic = "abort"` is used for release builds; a panic kills the process instead of unwinding.
+- **没有横向滚动。** 宽于窗口的行会被裁剪（长行截断于 8 KiB）。这是有意为之：
+  横向虚拟化需要测量整个文件每一行的宽度。
+- **没有 minimap、没有编辑、不自动换行**（v1 范围之外）。
+- 跟随尾部不会自动重跑当前搜索/过滤；状态栏会把结果标记为过期，直到查询或过滤条件变化。
+- `bold` 用提亮颜色表现，而不是更粗的字形：egui 自带等宽字体没有粗体变体，也没有内置粗体字体文件。
+- 级别分类只看每行前 160 字节，因此把级别放在超长行末尾的格式会被归为 OTHER。
+- 编码识别是启发式：字节恰好是合法 UTF-8 的 GBK 文件会被当作 UTF-8；很短的样本可能有歧义。
+  编码下拉可覆盖当前文件的猜测，且不影响索引（除非换行宽度变化）。
+- 对 UTF-16/GBK/Big5/Shift_JIS 文件，行内搜索高亮作用于解码后的 UTF-8 文本，而搜索本身扫描原始字节；
+  因此中文命中可能被报告在某行，但不会在精确字节偏移处高亮。在旧编码文件里搜索中文，
+  只有查询字节与文件字节一致才会命中（UTF-8 查询对 GBK 文件不会命中）。
+- 内置字体只有 Noto Sans Mono CJK SC。阿拉伯/希伯来文字能显示正确字形，但**没有双向重排**
+  （egui 从左到右排版）；泰语/天城文可能完全缺字形，回退到 egui 字体或方块。
+- 翻译词条规模不大且为手写；`zh-CN` 是目前唯一翻译语言，新增 UI 文案必须同时加入两个文件
+  （键对齐测试会强制）。
+- 可执行文件三分之二是内嵌中日韩字体，这是“不缺字形、不依赖系统字体”的代价。
+- mmap 的文件会计入进程工作集（见上方内存说明）。
+- release 构建使用 `panic = "abort"`；panic 会终止进程而不是展开。
