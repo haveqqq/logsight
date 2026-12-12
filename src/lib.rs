@@ -3,6 +3,7 @@
 
 pub mod config;
 pub mod file;
+pub mod follow;
 pub mod fonts;
 pub mod highlight;
 pub mod i18n;
