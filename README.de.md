@@ -31,6 +31,19 @@ Es übernimmt nur die Hälfte „große Datei + Log-Färbung“ von Werkzeugen w
 - **UI auf Englisch / Chinesisch (vereinfacht und traditionell) / Deutsch** — sofortiger Wechsel, standardmäßig Systemsprache, Community-Übersetzungen aus `locales/` neben der EXE (kein Neubauen)
 - **Noto Sans Mono CJK SC enthalten** (OFL 1.1): Latein, Kyrillisch, Chinesisch, Japanisch und Koreanisch erscheinen ohne Tofu und bleiben spaltengenau
 - Kodierungserkennung mit manueller Auswahl: UTF-8, UTF-16LE/BE, GBK, Big5, Shift_JIS, Windows-1252; ungültige Bytes werden zu `U+FFFD`, keine Zeile geht verloren
+- **horizontales Scrollen + Zeilendetail** — Zeilen werden nie umbrochen, die Zeilennummern bleiben stehen; Shift+Mausrad, `←/→` und `Home/End` scrollen seitwärts, lange Zeilen werden erst bei 32 KiB gekürzt; ein Klick auf eine Zeile zeigt den **Volltext** im unteren Panel (markierbar, kopierbar, `Esc` schließt)
+
+## Screenshots
+
+Echte Screenshots des Release-Builds auf einem Demo-Log (INFO/WARN/ERROR/DEBUG, JSONL und eine 6-KB-Zeile):
+
+| Hauptfenster | Zeilendetail |
+|---|---|
+| ![Englisches Hauptfenster](docs/screenshots/main-en.png) | ![Zeilendetail](docs/screenshots/detail-en.png) |
+| Level-Farben, Filterleiste, horizontaler Scrollbalken | Eine angeklickte 6-KB-Zeile mit Volltext im unteren Panel |
+
+Chinesische Oberfläche und der „N neue Zeilen“-Knopf beim pausierten Folgen: [main-zh.png](docs/screenshots/main-zh.png),
+[follow-zh.png](docs/screenshots/follow-zh.png).
 
 ## Bauen
 
@@ -78,10 +91,12 @@ Nicht übersetzte Strings finden: mit `--lang en-XA` starten; alle übersetzten 
 |---------|--------|
 | Kopfzeile | Öffnen · Dateiname + Größe · Suchfeld · `Aa` · `.*` · nur Treffer · Folgen · Regeln neu laden · **Sprache** · **Kodierung** |
 | Filterleiste | `alle` + `ERROR / WARN / INFO / DEBUG / TRACE / OTHER`-Chips mit Zeilenzahlen |
-| Hauptbereich | Zeilennummern + virtuelles Scrollen, Level-Farben, Zeitstempel, JSON-Schlüssel/Strings/Zahlen, ERROR-Zeilen mit rotem Hintergrund |
+| Hauptbereich | Zeilennummern (bleiben beim seitlichen Scrollen stehen) + virtuelles Scrollen, Level-Farben, Zeitstempel, JSON-Schlüssel/Strings/Zahlen, ERROR-Zeilen mit rotem Hintergrund, horizontaler Scrollbalken unten |
+| Zeilendetail | Klick auf eine Zeile öffnet ein 240 px hohes Panel mit dem Volltext (umgebrochen, markierbar, kopierbar) sowie `Kopieren` / `Schließen`; `Esc` schließt, erneuter Klick auf dieselbe Zeile schaltet um |
 | Statusleiste | aktuelle Zeile / sichtbare Zeilen · Kodierung (automatisch/manuell) · Indexfortschritt oder -dauer · Trefferzahl und Suchdauer · Working Set / privater Speicher |
 
-Tastenkürzel: `Ctrl+O` öffnen · `Ctrl+F` Suche · `Ctrl+R` Regeln neu laden · `Esc` Suche leeren.
+Tastenkürzel: `Ctrl+O` öffnen · `Ctrl+F` Suche · `Ctrl+R` Regeln neu laden · `Esc` Detail schließen / Suche leeren.
+`↑/↓` und `PageUp/PageDown` scrollen vertikal, `←/→`, `Home/End` und `Shift+Mausrad` horizontal (die Zeilennummern bleiben stehen).
 
 ## Konfiguration
 
@@ -124,7 +139,11 @@ Die ganze Datei wird per `mmap` eingebunden; ein dauerhafter Index-Thread scannt
 `ScrollArea::show_rows` liefert nur den sichtbaren Bereich. Jede Zeile wird aus dem mmap geschnitten, dekodiert, hervorgehoben und als ein `LayoutJob` gezeichnet.
 
 - Galleys liegen in einem 512-Zeilen-FIFO, Schlüssel `(cache epoch, line)`; Regeln/Datei/Ergebnis ändern die Epoche.
-- Zeilen über **8 KiB** werden mit `… (+N bytes not shown)` gekürzt, damit eine pathologische Zeile kein Frame blockiert.
+- Zeilen über **32 KiB** werden mit `… (+N bytes not shown)` gekürzt, damit eine pathologische Zeile kein Frame blockiert;
+  das Detail-Panel zeigt die ganze Zeile.
+- Die Zeilennummern werden getrennt vom Text gezeichnet: die Text-Galley sitzt bei `x - h_offset`, die Nummern bleiben
+  stehen, horizontales Scrollen nimmt sie also nicht mit. Die Inhaltsbreite kommt aus der Byte-Länge der längsten Zeile,
+  die der Index mitschreibt (`max_line_len`) — nicht aus dem Messen jeder Zeile.
 - Feste Zeilenhöhe (Schriftzeilenhöhe + 3) ermöglicht exaktes virtuelles Scrollen.
 
 ### Suche (`src/search.rs`)
@@ -178,7 +197,9 @@ rm D:/tmp/logsight-bench.log
 
 ## Tests
 
-`cargo test` prüft Index (CRLF, letzte Zeile, leere Datei, sehr lange Zeile, 64-Zeilen-Grenzen), Kodierungen (UTF-8/UTF-16/GBK/Big5/Shift_JIS/Windows-1252, ungültige Bytes, an Zeilengrenze geteilte Zeichen), i18n (Schlüssel-/Platzhaltergleichheit, Pseudo-Sprache, Fallback), Suche (Literal/Regex/Groß-Klein/Abbruch/Fortschritt), Level-Klassifikation und Schrift-Glyphen.
+`cargo test` prüft Index (CRLF, letzte Zeile, leere Datei, sehr lange Zeile, 64-Zeilen-Grenzen), Kodierungen (UTF-8/UTF-16/GBK/Big5/Shift_JIS/Windows-1252, ungültige Bytes, an Zeilengrenze geteilte Zeichen), i18n (Schlüssel-/Platzhaltergleichheit, Pseudo-Sprache, Fallback), Suche (Literal/Regex/Groß-Klein/Abbruch/Fortschritt), Level-Klassifikation, horizontales Scrollen (Inhaltsbreite, Shift+Mausrad nur horizontal,
+normales Mausrad nur vertikal), Zeilendetail (öffnen/schließen/umschalten, Volltext einer sehr langen Zeile,
+ungültige Bytes → `U+FFFD`), längste Zeile sowie Breitenschätzung und Offset-Clamp und Schrift-Glyphen.
 
 ## Sprache hinzufügen
 
@@ -189,7 +210,10 @@ rm D:/tmp/logsight-bench.log
 
 ## Bekannte Einschränkungen
 
-- **Kein horizontales Scrollen.** Breitere Zeilen werden abgeschnitten (lange Zeilen bei 8 KiB).
+- **Die horizontale Scroll-Breite ist geschätzt.** Beim Indizieren wird die Byte-Länge der längsten Zeile gespeichert (`max_line_len`)
+  und in der Monospace-Schrift als ein Zeichen pro Byte geschätzt. CJK wird dadurch überschätzt, was nur etwas Leerraum rechts kostet
+  und nie das Zeilenende verdeckt. Mehr als 32 KiB einer Zeile werden nicht gesetzt (Hinweis `+N bytes`); das Detail-Panel ist davon
+  nicht betroffen.
 - Kein Minimap, kein Bearbeiten, kein Zeilenumbruch.
 - Tail-Folgen wiederholt keine aktive Suche (Ergebnis wird als veraltet markiert).
 - `bold` wird als hellere Farbe dargestellt (eingebettete Schrift hat keinen fetten Schnitt).
