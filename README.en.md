@@ -26,12 +26,27 @@ viewer, not an editor.
 - level filters with counts, literal/regex search, "only matching lines", follow-tail
 - syslog / logback / Python / JSONL highlighting, `logsight.toml` for extra rules
 - single executable, no runtime dependencies
+- **horizontal scrolling + line detail** — rows never wrap and the line-number gutter stays fixed;
+  Shift+wheel, ←/→ and Home/End scroll sideways, and the on-screen cutoff for long lines is 32 KiB;
+  click any row to read its **full text** in a bottom panel (selectable, copyable, Esc closes)
 - **English / 简体中文 UI** — switches instantly, follows the system language by default, and
   takes community translations from a `locales/` folder next to the exe (no rebuild)
 - **bundled Noto Sans Mono CJK SC** (OFL 1.1): Latin, Cyrillic, Chinese, Japanese and Korean
   logs render without tofu boxes and stay column-aligned
 - encoding detection with a manual override: UTF-8, UTF-16LE/BE, GBK, Big5, Shift_JIS,
   Windows-1252; invalid bytes become `U+FFFD` instead of dropping a line
+
+## Screenshots
+
+Real screenshots of the release build on a demo log (INFO/WARN/ERROR/DEBUG, JSONL, and one 6 KB line):
+
+| Main window | Line detail |
+|---|---|
+| ![English main window](docs/screenshots/main-en.png) | ![Line detail panel](docs/screenshots/detail-en.png) |
+| Level colours, filter bar, horizontal scroll bar | A clicked 6 KB line, full text in the bottom panel |
+
+Chinese UI and the follow-tail “N new lines” button: [main-zh.png](docs/screenshots/main-zh.png),
+[follow-zh.png](docs/screenshots/follow-zh.png).
 
 ## Build
 
@@ -83,11 +98,12 @@ becomes `[!!key!!]`, so anything that still reads like English is missing from t
 |------|----------|
 | top bar | Open · file name + size · search box · `Aa` (case) · `.*` (regex) · only matches · follow · reload rules · **language** · **encoding** |
 | filter bar | `all` + `ERROR / WARN / INFO / DEBUG / TRACE / OTHER` chips with line counts, rule errors, notices |
-| main area | line numbers + virtual scroll; level colours; timestamps grey; JSON keys/strings/numbers coloured; ERROR rows have a dark red background and a red bar on the left |
+| main area | line numbers (fixed while the content scrolls sideways) + virtual scroll; level colours; timestamps grey; JSON keys/strings/numbers coloured; ERROR rows have a dark red background and a red bar on the left; horizontal scroll bar at the bottom |
+| line detail | clicking any row opens a 240 px bottom panel with the full line (wrapped, selectable, copyable) plus `copy` / `close` buttons; `Esc` closes it, clicking the same row toggles |
 | status bar | current line / visible rows · encoding + `auto-detected`/`manual` · index progress or index time · match count + scan time · working set / private memory |
 
-Shortcuts: `Ctrl+O` open · `Ctrl+F` focus search · `Ctrl+R` reload rules · `Esc` clear search.
-Scrolling, `PageUp/PageDown`, `Home/End` work as usual.
+Shortcuts: `Ctrl+O` open · `Ctrl+F` focus search · `Ctrl+R` reload rules · `Esc` close detail / clear search.
+`↑/↓` and `PageUp/PageDown` scroll vertically; `←/→`, `Home/End` and `Shift+wheel` scroll sideways (the line-number gutter stays put).
 
 Typing in the search box triggers a debounce-free scan of the whole file; while it runs the
 status bar shows progress and the result replaces the previous one (the previous scan is
@@ -161,8 +177,12 @@ resulting galley.
 
 - Galleys are cached in a 512-row FIFO keyed by `(cache epoch, line)`; the epoch is bumped when
   rules, file or result set change. Scrolling back over rows never re-shapes them.
-- Lines longer than **8 KiB** are truncated for display with a `… (+N bytes not shown)` note,
-  so one pathological line cannot stall a frame.
+- Lines longer than **32 KiB** are truncated for display with a `… (+N bytes not shown)` note,
+  so one pathological line cannot stall a frame; the detail panel shows the full line.
+- The gutter is painted separately from the row text: the text galley is positioned at
+  `x - h_offset` while the numbers stay put, so horizontal scrolling never drags them along.
+  The content width comes from the longest line's byte count recorded by the index
+  (`max_line_len`), never from measuring every row.
 - Rows are uniform height (`font row height + 3`), which is what makes virtual scrolling exact.
 
 ### Search (`src/search.rs`)
@@ -295,7 +315,11 @@ cargo test
   cancellation, progress, invalid regex
 - `tests/levels.rs` — keyword classification for all levels and real formats, prefix limit,
   counts/labels
-- inline `#[cfg(test)]` unit tests in `file.rs`, `search.rs`, `highlight.rs`, `render.rs`,
+- `tests/hscroll.rs` — the horizontal-scrolling wiring: content wider than the viewport,
+  shift+wheel moves only the x axis, a plain wheel only the y axis
+- inline `#[cfg(test)]` unit tests in `detail.rs` (open/close/toggle, a very long line stays
+  complete, invalid bytes become `U+FFFD`), `file.rs` (longest-line statistic), `search.rs`,
+  `highlight.rs`, `render.rs` (content-width estimate, horizontal offset clamp),
   `i18n.rs` (placeholder substitution, locale matching, pseudo-locale), `config.rs`
   (settings read/write keeps rule comments) and `fonts.rs` (the bundled font has CJK, Cyrillic and
   Latin glyphs, and a full-width CJK glyph is exactly two Latin cells wide)
@@ -317,9 +341,10 @@ label is replaced by `[!!key!!]`, so any remaining readable English is a hardcod
 
 ## Known limitations
 
-- **No horizontal scrolling.** Rows wider than the window are clipped (and long lines are
-  truncated at 8 KiB). Deliberate: horizontal virtualisation would need per-line width
-  measurement of the whole file.
+- **The horizontal scroll range is an estimate.** Indexing records the longest line's byte count
+  and the view treats one byte as one monospace cell; CJK lines are overestimated, which only costs
+  a little empty space on the right and never hides the end of a line. Text past 32 KiB of a row is
+  not laid out (a `+N bytes` note replaces it); the detail panel is never truncated.
 - **No minimap, no editing, no wrap-long-lines** (out of scope for v1).
 - Follow-tail does not auto-rerun an active search/filter; the status bar marks results stale
   until the query or a filter changes.

@@ -26,6 +26,11 @@ ui.stale: "文件已增长 — 结果已过期"
 ui.follow_new: "{count} 条新日志 ↓"
 ui.follow_new_tip: "跳到最新日志并继续跟随"
 
+detail.title: "第 {line} 行"
+detail.size: "{bytes} 字节 · {chars} 字符"
+detail.copy: "复制"
+detail.close: "关闭"
+
 status.line: "第 {line} / {total} 行"
 status.shown: "（显示 {count} 行）"
 status.indexed: "索引耗时 {ms} ms"
@@ -56,5 +61,6 @@ notice.encoding: "编码已设为 {encoding}（{mode}）"
 notice.language: "语言已设为 {language}"
 notice.settings_failed: "无法保存设置：{error}"
 notice.truncated: "文件已截断或轮转，索引已重置"
+notice.copied: "已复制整行到剪贴板"
 
 view.truncated: "  …（另有 {bytes} 字节未显示）"

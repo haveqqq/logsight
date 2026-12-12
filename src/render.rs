@@ -12,8 +12,9 @@ use egui::{Color32, FontId, Galley};
 use crate::highlight::{RuleSet, Run};
 
 /// Lines longer than this are truncated for display: laying out a 10 MB line
-/// in one frame would stall the UI.
-pub const MAX_LINE_BYTES: usize = 8 * 1024;
+/// in one frame would stall the UI. The detail panel is not affected — it shows
+/// the full line and is only laid out for the one row that was opened.
+pub const MAX_LINE_BYTES: usize = 32 * 1024;
 /// Match spans highlighted per line (in-place search highlighting).
 pub const MAX_MATCH_SPANS: usize = 256;
 /// Cache capacity in rows (≈ 6 screens of 60 rows).
@@ -30,6 +31,10 @@ pub mod palette {
     pub const ERROR_BAR: Color32 = Color32::from_rgb(0xff, 0x6b, 0x81);
     pub const MATCH_BG: Color32 = Color32::from_rgb(0x5a, 0x4a, 0x12);
     pub const SELECTION: Color32 = Color32::from_rgb(0x2c, 0x38, 0x45);
+    /// Row whose detail panel is open; brighter than the top-visible-row tint so
+    /// the two are distinguishable.
+    pub const DETAIL: Color32 = Color32::from_rgb(0x33, 0x4e, 0x63);
+    pub const GUTTER_BG: Color32 = BG;
     pub const TRUNC: Color32 = Color32::from_rgb(0x8a, 0x7a, 0x4a);
 
     pub fn level(l: Level) -> Color32 {
@@ -115,7 +120,6 @@ pub struct RowSpec<'a> {
     pub text: &'a str,
     /// bytes omitted from the end of a very long line
     pub omitted: Option<usize>,
-    pub num_width: usize,
     pub runs: &'a [Run],
     pub rules: &'a RuleSet,
     pub matches: &'a [(usize, usize)],
@@ -136,26 +140,21 @@ fn emphasize(color: Color32, bold: bool) -> Color32 {
     )
 }
 
-/// Lay out one row: gutter (line number) + highlighted text + truncation note.
+/// Lay out the *text* of one row: highlighted runs + match spans + truncation
+/// note. The line-number gutter is not part of the galley — it is painted at a
+/// fixed x by the caller so it does not move when the content scrolls sideways.
 ///
 /// Sections are appended left to right, so this only ever walks the runs the
 /// highlighter produced for the visible rows.
+///
+/// The job never wraps (`max_width = INFINITY`), so a row is always exactly one
+/// line high no matter how long the line is: horizontal scrolling handles the
+/// overflow instead of re-flowing rows.
 pub fn layout_row(ctx: &egui::Context, spec: &RowSpec<'_>) -> Arc<Galley> {
     let mut job = LayoutJob::default();
     job.wrap.max_width = f32::INFINITY;
     job.break_on_newline = false;
     job.halign = egui::Align::LEFT;
-
-    let gutter = format!("{:>width$} ", spec.line + 1, width = spec.num_width);
-    job.append(
-        &gutter,
-        0.0,
-        TextFormat {
-            font_id: spec.font.clone(),
-            color: palette::GUTTER,
-            ..Default::default()
-        },
-    );
 
     let fmt_of = |rule: Option<u16>| {
         let r = spec.rules.style_of(rule);
@@ -228,6 +227,44 @@ pub fn truncate_for_display(text: &str) -> (&str, Option<usize>) {
     (&text[..cut], Some(text.len() - cut))
 }
 
+/// Slice of the longest line that can actually appear in a row, i.e. the part
+/// the horizontal scroll range has to cover. Scrolling past the 32 KiB cutoff
+/// would only reveal empty space.
+pub fn scrollable_len(max_line_len: usize) -> usize {
+    max_line_len.min(MAX_LINE_BYTES)
+}
+
+/// Estimated width of the scrolled content, in points.
+///
+/// One monospace cell per byte is deliberately an overestimate: UTF-8 CJK is
+/// three bytes for two cells, UTF-16 even adds NUL bytes. Overshooting costs a
+/// few pixels of empty space at the far right; undershooting would hide the end
+/// of the longest line.
+///
+/// The only real padding is the "… (+N bytes not shown)" note, and only files
+/// that actually have a line past the display cutoff get it — otherwise
+/// scrolling to the far right would land on empty space instead of the end of
+/// the text.
+pub fn content_width(max_line_len: usize, char_w: f32, gutter_w: f32) -> f32 {
+    let pad = if max_line_len > MAX_LINE_BYTES {
+        char_w * 48.0
+    } else {
+        char_w
+    };
+    gutter_w + scrollable_len(max_line_len) as f32 * char_w + pad
+}
+
+/// Keep a horizontal offset inside the scrollable range. `content_w` narrower
+/// than the viewport (a short file) pins the offset to zero instead of going
+/// negative.
+pub fn clamp_h_offset(offset: f32, content_w: f32, viewport_w: f32) -> f32 {
+    let max = (content_w - viewport_w).max(0.0);
+    if !offset.is_finite() {
+        return 0.0;
+    }
+    offset.clamp(0.0, max)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -257,5 +294,44 @@ mod tests {
         c.clear();
         assert_ne!(a, c.key(7));
         assert_eq!(c.len(), 0);
+    }
+
+    #[test]
+    fn display_limit_is_32_kib() {
+        assert_eq!(MAX_LINE_BYTES, 32 * 1024);
+        let long = "x".repeat(MAX_LINE_BYTES + 5);
+        let (head, omitted) = truncate_for_display(&long);
+        assert_eq!(head.len(), MAX_LINE_BYTES);
+        assert_eq!(omitted, Some(5));
+    }
+
+    #[test]
+    fn content_width_estimates_from_max_line_len() {
+        let (char_w, gutter) = (7.0f32, 54.0f32);
+        let short = content_width(10, char_w, gutter);
+        let long = content_width(1000, char_w, gutter);
+        // a couple of pixels of slack so the last glyph is not flush
+        assert_eq!(short, gutter + 70.0 + char_w);
+        assert_eq!(long, gutter + 7000.0 + char_w);
+        assert!(long > short);
+        // A line longer than the display cutoff is clipped, so the truncation
+        // note needs room — and the scroll range stops at the cutoff, not at the
+        // line's real length.
+        assert_eq!(
+            content_width(10 * MAX_LINE_BYTES, char_w, gutter),
+            gutter + MAX_LINE_BYTES as f32 * char_w + char_w * 48.0
+        );
+    }
+
+    #[test]
+    fn horizontal_offset_is_clamped_to_the_scroll_range() {
+        // 1000 px of content in a 400 px viewport: 0..=600
+        assert_eq!(clamp_h_offset(-5.0, 1000.0, 400.0), 0.0);
+        assert_eq!(clamp_h_offset(0.0, 1000.0, 400.0), 0.0);
+        assert_eq!(clamp_h_offset(250.0, 1000.0, 400.0), 250.0);
+        assert_eq!(clamp_h_offset(9999.0, 1000.0, 400.0), 600.0);
+        // Content narrower than the viewport never scrolls.
+        assert_eq!(clamp_h_offset(50.0, 300.0, 400.0), 0.0);
+        assert_eq!(clamp_h_offset(f32::NAN, 1000.0, 400.0), 0.0);
     }
 }

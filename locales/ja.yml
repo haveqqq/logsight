@@ -26,6 +26,11 @@ ui.stale: "ファイルが増加 — 結果は古い"
 ui.follow_new: "新しいログ {count} 件 ↓"
 ui.follow_new_tip: "最新の行へ移動して追従を続ける"
 
+detail.title: "{line} 行目"
+detail.size: "{bytes} バイト · {chars} 文字"
+detail.copy: "コピー"
+detail.close: "閉じる"
+
 status.line: "行 {line} / {total}"
 status.shown: "（{count} 行表示）"
 status.indexed: "索引 {ms} ms"
@@ -56,5 +61,6 @@ notice.encoding: "エンコーディングを {encoding} に設定（{mode}）"
 notice.language: "言語を {language} に設定"
 notice.settings_failed: "設定を保存できません: {error}"
 notice.truncated: "ファイルが切り詰められたかローテーションされました — インデックスを再構築しました"
+notice.copied: "行をクリップボードにコピーしました"
 
 view.truncated: "  …（+{bytes} バイト未表示）"

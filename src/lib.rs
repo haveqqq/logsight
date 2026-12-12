@@ -2,6 +2,7 @@
 //! the GUI binary.
 
 pub mod config;
+pub mod detail;
 pub mod file;
 pub mod follow;
 pub mod fonts;

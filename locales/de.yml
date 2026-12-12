@@ -26,6 +26,11 @@ ui.stale: "Datei gewachsen — Ergebnis veraltet"
 ui.follow_new: "{count} neue Zeilen ↓"
 ui.follow_new_tip: "zu den neuesten Zeilen springen und weiter folgen"
 
+detail.title: "Zeile {line}"
+detail.size: "{bytes} Bytes · {chars} Zeichen"
+detail.copy: "Kopieren"
+detail.close: "Schließen"
+
 status.line: "Zeile {line} / {total}"
 status.shown: "({count} sichtbar)"
 status.indexed: "Index in {ms} ms"
@@ -56,5 +61,6 @@ notice.encoding: "Kodierung auf {encoding} gesetzt ({mode})"
 notice.language: "Sprache auf {language} gesetzt"
 notice.settings_failed: "Einstellungen konnten nicht gespeichert werden: {error}"
 notice.truncated: "Datei gekürzt oder rotiert — Index zurückgesetzt"
+notice.copied: "Zeile in die Zwischenablage kopiert"
 
 view.truncated: "  … (+{bytes} Bytes nicht angezeigt)"

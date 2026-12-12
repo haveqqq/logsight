@@ -13,6 +13,7 @@ use std::time::{Duration, Instant};
 use clap::Parser;
 use eframe::egui;
 
+use logsight::detail::{self, DetailState};
 use logsight::file::{self, Encoding, Indexer, LineIndex, Refresh, Source};
 use logsight::follow::FollowState;
 use logsight::highlight::RuleSet;
@@ -252,7 +253,6 @@ fn bench_first_screen(src: &Source, rules: &RuleSet, idx: &LineIndex, rows: usiz
                         line: i,
                         text: shown,
                         omitted,
-                        num_width: 8,
                         runs: &runs,
                         rules,
                         matches: &matcher_spans,
@@ -423,6 +423,11 @@ struct ScrollBench {
 /// one pass instead of re-mapping and re-laying out once per event.
 const GROWTH_INTERVAL: Duration = Duration::from_millis(50);
 
+/// Height of the line-detail panel (spec: 220–260 px).
+const DETAIL_HEIGHT: f32 = 240.0;
+/// Arrow-key step for horizontal scrolling, in characters.
+const HSCROLL_STEP_CHARS: f32 = 8.0;
+
 struct App {
     t0: Instant,
     /// Kept so the notify callback can wake the UI even when it is idle.
@@ -447,6 +452,27 @@ struct App {
     font: egui::FontId,
     row_height: f32,
     num_width: usize,
+
+    /// Width of one monospace cell, in points. Used to turn the longest line's
+    /// byte count into an estimated content width for horizontal scrolling.
+    char_w: f32,
+    /// Longest line in the file, published by the indexer.
+    max_line_len: usize,
+    /// Current horizontal scroll offset (content x - viewport x), always kept
+    /// inside `0..=content_w - viewport_w`.
+    h_offset: f32,
+    /// One-frame request to force the horizontal offset (file open, arrow keys,
+    /// Home/End). The `ScrollArea` owns the offset otherwise, so wheel and
+    /// scrollbar input is never overwritten.
+    h_target: Option<f32>,
+    /// Last frame's geometry, needed to clamp keyboard scrolling.
+    content_w: f32,
+    viewport_w: f32,
+
+    /// Expanded row, and its full text (rebuilt only when the selection moves,
+    /// so a 100 KiB line is decoded once, not every frame).
+    detail: DetailState,
+    detail_text: String,
 
     /// Persisted language setting (`auto` / `en` / `zh-CN`).
     language: String,
@@ -493,6 +519,7 @@ impl App {
     ) -> App {
         let font = egui::FontId::monospace(13.0);
         let row_height = cc.egui_ctx.fonts_mut(|f| f.row_height(&font)).round() + 3.0;
+        let char_w = cc.egui_ctx.fonts_mut(|f| f.glyph_width(&font, '0')).max(1.0);
         App {
             t0,
             ctx: cc.egui_ctx.clone(),
@@ -514,6 +541,14 @@ impl App {
             font,
             row_height,
             num_width: 6,
+            char_w,
+            max_line_len: 0,
+            h_offset: 0.0,
+            h_target: None,
+            content_w: 0.0,
+            viewport_w: 0.0,
+            detail: DetailState::new(),
+            detail_text: String::new(),
             language,
             enc_choice: None,
             ui: Ui::default(),
@@ -595,6 +630,9 @@ impl App {
         ctx.set_visuals_of(egui::Theme::Dark, visuals);
         ctx.style_mut_of(egui::Theme::Dark, |s| {
             s.spacing.item_spacing = egui::vec2(6.0, 4.0);
+            // Solid bars instead of egui's floating ones: a log view has to show
+            // where it is — horizontally too — without waiting for a hover.
+            s.spacing.scroll = egui::style::ScrollStyle::solid();
         });
     }
 
@@ -618,6 +656,10 @@ impl App {
         self.enc_choice = None; // a new file starts in auto mode
         self.follow_state = FollowState::new(0);
         self.last_growth = None;
+        self.max_line_len = 0;
+        self.reset_hscroll();
+        self.detail.close();
+        self.detail_text.clear();
 
         match Source::open(&path) {
             Ok(src) => {
@@ -820,6 +862,10 @@ impl App {
                 }
                 self.total_lines = 0;
                 self.current_line = 0;
+                self.max_line_len = 0;
+                self.reset_hscroll();
+                self.detail.close();
+                self.detail_text.clear();
                 self.follow_state.on_truncate();
                 self.result_stale = true;
                 self.index_done = false;
@@ -845,6 +891,7 @@ impl App {
         self.index_done = g.done;
         self.counts = g.counts;
         self.index_ms = g.elapsed_ms;
+        self.max_line_len = g.max_line_len;
         self.index_progress = match &self.src {
             Some(s) => g.progress(s.len),
             None => 1.0,
@@ -852,8 +899,8 @@ impl App {
         let digits = self.total_lines.to_string().len().max(6);
         drop(g);
         if digits != self.num_width {
-            // the line-number gutter width is baked into cached galleys
-            self.row_cache.clear();
+            // the gutter is painted separately, so no cached galley depends on
+            // its width; only the horizontal scroll range moves
             self.num_width = digits;
         }
     }
@@ -1304,8 +1351,17 @@ impl App {
                     return;
                 }
                 ui.spacing_mut().item_spacing.y = 0.0;
+                // The gutter is painted at this fixed x, outside the scroll
+                // offset, so it never moves sideways.
+                let gutter_left = ui.max_rect().left();
+                let gutter_w = self.gutter_width();
+                // Estimated width of the longest line + gutter: the horizontal
+                // scroll range. Never measured from galleys — the row cache
+                // only holds what is on screen.
+                let content_w = render::content_width(self.max_line_len, self.char_w, gutter_w);
                 let mut area = egui::ScrollArea::vertical()
                     .auto_shrink([false, false])
+                    .hscroll(true)
                     .stick_to_bottom(stick);
                 if let Some(off) = self.scroll_offset {
                     area = area.vertical_scroll_offset(off);
@@ -1319,7 +1375,13 @@ impl App {
                     let bottom = (rows as f32 * row_h - ui.available_height()).max(0.0);
                     area = area.vertical_scroll_offset(bottom);
                 }
+                if let Some(x) = self.h_target.take() {
+                    area = area.horizontal_scroll_offset(x);
+                }
                 let out = area.show_rows(ui, row_h, rows, |ui, range| {
+                        // Content wider than the viewport is what makes egui
+                        // show the horizontal scroll bar and clamp the offset.
+                        ui.set_min_width(content_w);
                         let first = range.start;
                         for row in range {
                             let line = match &subset {
@@ -1329,7 +1391,7 @@ impl App {
                                 },
                                 None => row,
                             };
-                            self.paint_row(ui, line);
+                            self.paint_row(ui, line, gutter_left, gutter_w);
                         }
                         if self.current_line != first && !self.follow {
                             // status bar tracks the topmost visible row
@@ -1339,6 +1401,15 @@ impl App {
                                 .unwrap_or(first);
                         }
                     });
+                // Remember the geometry; the offset is whatever egui ended up
+                // with after wheel, scrollbar drag and the exact clamp.
+                self.content_w = content_w;
+                self.viewport_w = out.inner_rect.width();
+                self.h_offset = render::clamp_h_offset(
+                    out.state.clamped_offset().x,
+                    content_w,
+                    self.viewport_w,
+                );
                 if self.follow {
                     let max_offset = (out.content_size.y - out.inner_rect.height()).max(0.0);
                     self.follow_state.on_scroll(out.state.clamped_offset().y, max_offset, row_h);
@@ -1347,6 +1418,55 @@ impl App {
                     }
                 }
             });
+    }
+
+    /// Width of the line-number column in points.
+    fn gutter_width(&self) -> f32 {
+        self.num_width as f32 * self.char_w + 12.0
+    }
+
+    /// Zero the horizontal scroll position and ask the scroll area to apply it
+    /// on the next frame (used when the file changes).
+    fn reset_hscroll(&mut self) {
+        self.h_offset = 0.0;
+        self.h_target = Some(0.0);
+    }
+
+    /// Furthest the content can scroll sideways right now.
+    fn hscroll_max(&self) -> f32 {
+        (self.content_w - self.viewport_w).max(0.0)
+    }
+
+    /// Left/Right/Home/End scroll the content sideways. Skipped while a text
+    /// field has focus, otherwise the same keys could not move a cursor.
+    fn handle_hscroll_keys(&mut self, ctx: &egui::Context) {
+        if self.src.is_none() || self.hscroll_max() <= 0.0 {
+            return;
+        }
+        if ctx.memory(|m| m.focused().is_some()) {
+            return;
+        }
+        let step = self.char_w * HSCROLL_STEP_CHARS;
+        let mut target = None;
+        if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowLeft)) {
+            target = Some(self.h_offset - step);
+        }
+        if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowRight)) {
+            target = Some(self.h_offset + step);
+        }
+        if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Home)) {
+            target = Some(0.0);
+        }
+        if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::End)) {
+            target = Some(self.hscroll_max());
+        }
+        if let Some(x) = target {
+            self.h_target = Some(render::clamp_h_offset(
+                x,
+                self.content_w,
+                self.viewport_w,
+            ));
+        }
     }
 
     /// Floating "N new lines ↓" control in the bottom-right corner of the log
@@ -1384,13 +1504,23 @@ impl App {
         }
     }
 
-    fn paint_row(&mut self, ui: &mut egui::Ui, line: usize) {
-        let (rect, _resp) = ui.allocate_exact_size(
+    /// Paint one visible row: background, cached galley at its horizontally
+    /// scrolled x, then the line-number gutter over it at a fixed x.
+    ///
+    /// `gutter_left` is a screen coordinate that ignores the horizontal offset,
+    /// `gutter_w` its width. The galley is never laid out here again for rows
+    /// that are already cached, and its layout never depends on the offset —
+    /// scrolling sideways only changes where it is painted.
+    fn paint_row(&mut self, ui: &mut egui::Ui, line: usize, gutter_left: f32, gutter_w: f32) {
+        let (rect, resp) = ui.allocate_exact_size(
             egui::vec2(ui.available_width(), self.row_height),
-            egui::Sense::hover(),
+            egui::Sense::click(),
         );
         if !ui.is_rect_visible(rect) {
             return;
+        }
+        if resp.clicked() {
+            self.toggle_detail(line);
         }
         let Some(src) = &self.src else { return };
         let idx = self.index.lock().unwrap();
@@ -1403,13 +1533,18 @@ impl App {
         let probe_end = b_off.min(a_off + levels::SCAN_LIMIT);
         let level = levels::classify(&src.data[a_off..probe_end]);
         let painter = ui.painter();
+        // Row backgrounds span the visible viewport, not the scrolled content,
+        // otherwise an ERROR tint would leave a gap on the left.
+        let band = egui::Rect::from_x_y_ranges(ui.clip_rect().x_range(), rect.y_range());
 
         if level == Level::Error {
-            painter.rect_filled(rect, 0.0, palette::ERROR_ROW_BG);
-            let bar = egui::Rect::from_min_size(rect.left_top(), egui::vec2(3.0, rect.height()));
+            painter.rect_filled(band, 0.0, palette::ERROR_ROW_BG);
+            let bar = egui::Rect::from_min_size(band.left_top(), egui::vec2(3.0, band.height()));
             painter.rect_filled(bar, 0.0, palette::ERROR_BAR);
+        } else if self.detail.line() == Some(line) {
+            painter.rect_filled(band, 0.0, palette::DETAIL);
         } else if self.current_line == line {
-            painter.rect_filled(rect, 0.0, palette::SELECTION);
+            painter.rect_filled(band, 0.0, palette::SELECTION);
         }
 
         let galley = if let Some(g) = self.row_cache.get(line) {
@@ -1426,7 +1561,6 @@ impl App {
                 line,
                 text: shown,
                 omitted,
-                num_width: self.num_width,
                 runs: &runs,
                 rules: &self.rules,
                 matches: &spans,
@@ -1437,8 +1571,131 @@ impl App {
             self.row_cache.put(line, g.clone());
             g
         };
-        ui.painter()
-            .galley(rect.left_top() + egui::vec2(4.0, 0.0), galley, palette::TEXT);
+        // `rect.left()` already carries the scroll offset (egui shifts the
+        // content ui), so this is the plain `x - h_offset` placement.
+        let content_left = rect.left() + gutter_w;
+        ui.painter().galley(
+            egui::pos2(content_left, rect.top()),
+            galley,
+            palette::TEXT,
+        );
+
+        // Fixed gutter, painted last so content sliding underneath is hidden.
+        let gutter = egui::Rect::from_min_max(
+            egui::pos2(gutter_left, rect.top()),
+            egui::pos2(gutter_left + gutter_w, rect.bottom()),
+        );
+        let bg = if level == Level::Error {
+            palette::ERROR_ROW_BG
+        } else if self.detail.line() == Some(line) {
+            palette::DETAIL
+        } else if self.current_line == line {
+            palette::SELECTION
+        } else {
+            palette::GUTTER_BG
+        };
+        ui.painter().rect_filled(gutter, 0.0, bg);
+        ui.painter().text(
+            egui::pos2(gutter_left + gutter_w - 6.0, rect.top()),
+            egui::Align2::RIGHT_TOP,
+            (line + 1).to_string(),
+            self.font.clone(),
+            palette::GUTTER,
+        );
+    }
+
+    /// Open the detail panel for `line`, or close it when that row is already
+    /// the selected one.
+    fn toggle_detail(&mut self, line: usize) {
+        self.detail.toggle(line);
+        if self.detail.is_open() {
+            self.refresh_detail_text();
+        } else {
+            self.detail_text.clear();
+        }
+    }
+
+    /// Re-decode the selected line in full (no 32 KiB cutoff). Called when the
+    /// selection moves, not every frame.
+    fn refresh_detail_text(&mut self) {
+        self.detail_text.clear();
+        let Some(line) = self.detail.line() else {
+            return;
+        };
+        let found = match &self.src {
+            Some(src) => {
+                let idx = self.index.lock().unwrap();
+                detail::full_text(&src.data, &idx, src.enc, line)
+            }
+            None => None,
+        };
+        match found {
+            Some(text) => self.detail_text = text,
+            // The line vanished (truncated/rotated file): drop the panel.
+            None => self.detail.close(),
+        }
+    }
+
+    /// Bottom panel with the full text of the clicked row: wrapped, selectable,
+    /// with Copy and Close buttons.
+    fn detail_panel(&mut self, ui: &mut egui::Ui) {
+        let Some(line) = self.detail.line() else {
+            return;
+        };
+        let bytes = self.detail_text.len();
+        let chars = self.detail_text.chars().count();
+        let mut close = false;
+        let mut copy = false;
+        egui::Panel::bottom("detail")
+            .exact_size(DETAIL_HEIGHT)
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.label(
+                        egui::RichText::new(i18n::tr_args(
+                            "detail.title",
+                            &[("line", &(line + 1).to_string())],
+                        ))
+                        .strong(),
+                    );
+                    ui.label(
+                        egui::RichText::new(i18n::tr_args(
+                            "detail.size",
+                            &[("bytes", &bytes.to_string()), ("chars", &chars.to_string())],
+                        ))
+                        .color(palette::GUTTER)
+                        .small(),
+                    );
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui.button(i18n::tr("detail.close")).clicked() {
+                            close = true;
+                        }
+                        if ui.button(i18n::tr("detail.copy")).clicked() {
+                            copy = true;
+                        }
+                    });
+                });
+                ui.separator();
+                egui::ScrollArea::vertical()
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| {
+                        ui.add(
+                            egui::Label::new(
+                                egui::RichText::new(self.detail_text.as_str()).monospace(),
+                            )
+                            .selectable(true)
+                            .wrap(),
+                        );
+                    });
+            });
+        if copy {
+            ui.ctx().copy_text(self.detail_text.clone());
+            self.notice = Some(i18n::tr("notice.copied"));
+            self.notice_err = false;
+        }
+        if close {
+            self.detail.close();
+            self.detail_text.clear();
+        }
     }
 
     fn handle_input(&mut self, ctx: &egui::Context) {
@@ -1475,12 +1732,16 @@ impl App {
         }
         let esc = ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
         if esc {
-            if !self.ui.search.is_empty() {
+            if self.detail.is_open() {
+                self.detail.close();
+                self.detail_text.clear();
+            } else if !self.ui.search.is_empty() {
                 self.ui.search.clear();
                 self.ui.only_matching = false;
                 self.dirty = true;
             }
         }
+        self.handle_hscroll_keys(ctx);
     }
 }
 
@@ -1525,6 +1786,7 @@ impl eframe::App for App {
         self.top_bar(ui);
         self.filter_bar(ui);
         self.status_bar(ui);
+        self.detail_panel(ui);
         self.body(ui);
     }
 }
