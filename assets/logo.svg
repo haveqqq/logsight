@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="512" height="512" role="img" aria-label="LogSight logo">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#111722"/>
+      <stop offset="1" stop-color="#0a0e15"/>
+    </linearGradient>
+    <linearGradient id="lens" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#7db6ff"/>
+      <stop offset="1" stop-color="#3f7fe0"/>
+    </linearGradient>
+  </defs>
+
+  <rect x="4" y="4" width="120" height="120" rx="26" fill="url(#bg)" stroke="#243043" stroke-width="2"/>
+
+  <!-- log lines -->
+  <g fill="#2c3a4e">
+    <rect x="24" y="34" width="46" height="6" rx="3"/>
+    <rect x="24" y="50" width="62" height="6" rx="3"/>
+    <rect x="24" y="66" width="38" height="6" rx="3"/>
+    <rect x="24" y="82" width="52" height="6" rx="3"/>
+  </g>
+
+  <!-- level dots -->
+  <circle cx="17" cy="37" r="3.4" fill="#66d19e"/>
+  <circle cx="17" cy="53" r="3.4" fill="#ffc46b"/>
+  <circle cx="17" cy="69" r="3.4" fill="#ff5c72"/>
+  <circle cx="17" cy="85" r="3.4" fill="#5ea1ff"/>
+
+  <!-- magnifier -->
+  <circle cx="84" cy="76" r="21" fill="rgba(94,161,255,0.10)" stroke="url(#lens)" stroke-width="6"/>
+  <line x1="99" y1="91" x2="111" y2="103" stroke="url(#lens)" stroke-width="9" stroke-linecap="round"/>
+  <path d="M76 76h16M84 68v16" stroke="#bcd7ff" stroke-width="3" stroke-linecap="round" opacity="0.9"/>
+</svg>

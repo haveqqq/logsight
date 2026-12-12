@@ -1,6 +1,18 @@
-# LogSight
+<p align="center">
+  <img src="assets/logo.svg" width="96" height="96" alt="LogSight logo">
+</p>
 
-A fast, read-only viewer for very large log files (1 GB+), built with Rust + egui.
+<h1 align="center">LogSight</h1>
+
+<p align="center">
+  A fast, read-only log viewer for 1 GB+ files — Rust + egui, single executable.
+</p>
+
+<p align="center">
+  <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-blue"></a>
+  <a href="https://github.com/haveqqq/logsight/releases"><img alt="Platform" src="https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-lightgrey"></a>
+  <img alt="Rust" src="https://img.shields.io/badge/rust-1.88%2B-orange">
+</p>
 It borrows only the "big file + log colouring" half of something like EmEditor — it is a
 viewer, not an editor.
 
