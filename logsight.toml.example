@@ -4,6 +4,10 @@
 # pass it with `--toml`. User rules are applied *before* the built-in ones, so
 # they win on overlapping text. Any parse/regex/colour error is reported in the
 # filter bar of the UI; built-in rules keep working.
+#
+# One file holds settings too: the language dropdown writes `language = "..."`
+# here (top-level key, `auto` | `en` | `zh-CN` | any locale in ./locales).
+# language = "auto"
 
 [[rules]]
 name = "level"
