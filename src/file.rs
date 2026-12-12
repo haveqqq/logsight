@@ -1,0 +1,634 @@
+//! Memory-mapped file source, encoding detection and the background line index.
+//!
+//! The index is *sparse*: one `u64` byte offset per block of
+//! [`LINES_PER_BLOCK`] lines. Resolving a line therefore costs at most
+//! `LINES_PER_BLOCK - 1` `memchr` calls from the block start, while memory
+//! stays tiny (1 GB / ~100 B per line / 64 ≈ 160 K offsets ≈ 1.3 MB).
+//!
+//! One long-lived thread owns all index mutation. It can be pointed at a new
+//! mmap (file grew / follow-tail) without restarting, and it rolls back the
+//! previously "unterminated last line" before indexing the tail of the file,
+//! so a growing file never yields duplicated line numbers.
+
+use std::borrow::Cow;
+use std::fs::File;
+use std::io;
+use std::ops::Deref;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+use std::thread::{self, JoinHandle};
+use std::time::{Duration, Instant};
+
+use memchr::{memchr, memmem};
+
+use crate::levels::{self, Counts, Level, COUNT};
+
+/// Line offsets are stored once per this many lines.
+pub const LINES_PER_BLOCK: usize = 64;
+/// How often the index pass publishes progress / re-checks cancellation.
+const PUBLISH_BYTES: usize = 1 << 20;
+
+// ---------------------------------------------------------------- encoding
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Encoding {
+    Utf8,
+    Utf16Le,
+    Utf16Be,
+    Gbk,
+}
+
+impl Encoding {
+    pub const fn name(self) -> &'static str {
+        match self {
+            Encoding::Utf8 => "UTF-8",
+            Encoding::Utf16Le => "UTF-16LE",
+            Encoding::Utf16Be => "UTF-16BE",
+            Encoding::Gbk => "GBK",
+        }
+    }
+
+    pub const fn nl_width(self) -> usize {
+        match self {
+            Encoding::Utf16Le | Encoding::Utf16Be => 2,
+            _ => 1,
+        }
+    }
+
+    /// Decode one line's raw bytes. Allocation only happens when the bytes are
+    /// not already valid UTF-8 (or for UTF-16/GBK), which is the whole point:
+    /// we never build a `String` for the file, only for rendered lines.
+    pub fn decode<'a>(self, bytes: &'a [u8]) -> Cow<'a, str> {
+        let s = match self {
+            Encoding::Utf8 => String::from_utf8_lossy(bytes),
+            Encoding::Utf16Le => {
+                let end = bytes.len() & !1;
+                encoding_rs::UTF_16LE.decode_without_bom_handling(&bytes[..end]).0
+            }
+            Encoding::Utf16Be => {
+                let end = bytes.len() & !1;
+                encoding_rs::UTF_16BE.decode_without_bom_handling(&bytes[..end]).0
+            }
+            Encoding::Gbk => encoding_rs::GBK.decode_without_bom_handling(bytes).0,
+        };
+        match s.strip_prefix('\u{feff}') {
+            Some(rest) if rest.len() != s.len() => Cow::Owned(rest.to_string()),
+            _ => s,
+        }
+    }
+
+    /// Detect from a leading sample. BOM first, then a UTF-16 heuristic for
+    /// BOM-less files, then UTF-8 validity (GBK if the bytes are not UTF-8).
+    pub fn detect(sample: &[u8]) -> Encoding {
+        if sample.starts_with(&[0xEF, 0xBB, 0xBF]) {
+            return Encoding::Utf8;
+        }
+        if sample.starts_with(&[0xFF, 0xFE]) {
+            return Encoding::Utf16Le;
+        }
+        if sample.starts_with(&[0xFE, 0xFF]) {
+            return Encoding::Utf16Be;
+        }
+        let pairs = sample.len() / 2;
+        if pairs >= 4 {
+            let mut le = 0usize;
+            let mut be = 0usize;
+            for c in sample.chunks_exact(2).take(4096) {
+                if c[1] == 0 && c[0] != 0 {
+                    le += 1;
+                } else if c[0] == 0 && c[1] != 0 {
+                    be += 1;
+                }
+            }
+            let n = pairs.min(4096);
+            if le * 4 > n * 3 {
+                return Encoding::Utf16Le;
+            }
+            if be * 4 > n * 3 {
+                return Encoding::Utf16Be;
+            }
+        }
+        // Not valid UTF-8 -> assume a legacy CJK code page.
+        let lossy = String::from_utf8_lossy(sample);
+        let bad = lossy.matches('\u{fffd}').count();
+        let trailing_partial = bad == 1 && lossy.ends_with('\u{fffd}');
+        if bad == 0 || trailing_partial {
+            Encoding::Utf8
+        } else {
+            Encoding::Gbk
+        }
+    }
+}
+
+// -------------------------------------------------------------------- mmap
+
+pub enum Mapped {
+    Map(memmap2::Mmap),
+    Empty,
+}
+
+impl Deref for Mapped {
+    type Target = [u8];
+    fn deref(&self) -> &[u8] {
+        match self {
+            Mapped::Map(m) => &m[..],
+            Mapped::Empty => &[],
+        }
+    }
+}
+
+fn map_file(file: &File, len: u64) -> io::Result<Mapped> {
+    if len == 0 {
+        return Ok(Mapped::Empty);
+    }
+    // Safety: read-only mapping of an immutable-by-convention log file. We never
+    // write through it and keep the File alive for the mapping's lifetime.
+    let mmap = unsafe { memmap2::MmapOptions::new().len(len as usize).map(file)? };
+    Ok(Mapped::Map(mmap))
+}
+
+/// An open file plus its current mapping.
+pub struct Source {
+    pub path: PathBuf,
+    pub file: File,
+    pub data: Arc<Mapped>,
+    pub len: u64,
+    pub enc: Encoding,
+}
+
+impl Source {
+    pub fn open(path: impl AsRef<Path>) -> io::Result<Source> {
+        let path = path.as_ref().to_path_buf();
+        let file = File::open(&path)?;
+        let len = file.metadata()?.len();
+        let data = Arc::new(map_file(&file, len)?);
+        let enc = Encoding::detect(&data[..data.len().min(64 * 1024)]);
+        Ok(Source {
+            path,
+            file,
+            data,
+            len,
+            enc,
+        })
+    }
+
+    /// Re-map after growth. Returns `true` when the length changed.
+    pub fn refresh(&mut self) -> io::Result<bool> {
+        let len = self.file.metadata()?.len();
+        if len == self.len {
+            return Ok(false);
+        }
+        self.data = Arc::new(map_file(&self.file, len)?);
+        self.len = len;
+        Ok(true)
+    }
+}
+
+// ------------------------------------------------------------------- index
+
+#[inline]
+pub fn find_nl(data: &[u8], enc: Encoding) -> Option<usize> {
+    match enc {
+        Encoding::Utf16Le => memmem::find(data, &[0x0A, 0x00]),
+        Encoding::Utf16Be => memmem::find(data, &[0x00, 0x0A]),
+        _ => memchr(0x0A, data),
+    }
+}
+
+pub struct LineIndex {
+    /// Byte offset of line `block * LINES_PER_BLOCK`. Always has at least one
+    /// entry (0) so that block 0 resolves even for an empty file.
+    pub starts: Vec<u64>,
+    pub total_lines: usize,
+    /// Bytes fully scanned; every line below `total_lines` is resolvable.
+    pub scanned: u64,
+    pub done: bool,
+    pub elapsed_ms: u64,
+    pub counts: Counts,
+    /// Offset of a trailing line without a terminator; rolled back when the
+    /// file grows so the line is not counted twice.
+    pub partial_start: Option<u64>,
+}
+
+impl Default for LineIndex {
+    fn default() -> Self {
+        Self {
+            starts: vec![0],
+            total_lines: 0,
+            scanned: 0,
+            done: false,
+            elapsed_ms: 0,
+            counts: Counts::default(),
+            partial_start: None,
+        }
+    }
+}
+
+impl LineIndex {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn progress(&self, len: u64) -> f32 {
+        if len == 0 {
+            return 1.0;
+        }
+        (self.scanned as f64 / len as f64).min(1.0) as f32
+    }
+}
+
+pub struct Indexer {
+    pub index: Arc<Mutex<LineIndex>>,
+    data: Arc<Mutex<(Arc<Mapped>, u64)>>,
+    target: Arc<AtomicU64>,
+    gen: Arc<AtomicU64>,
+    reset: Arc<AtomicBool>,
+    stop: Arc<AtomicBool>,
+    enc: Encoding,
+    handle: Option<JoinHandle<()>>,
+}
+
+impl Indexer {
+    pub fn spawn(index: Arc<Mutex<LineIndex>>, data: Arc<Mapped>, len: u64, enc: Encoding) -> Indexer {
+        let shared = Arc::new(Mutex::new((data, len)));
+        let target = Arc::new(AtomicU64::new(len));
+        let gen = Arc::new(AtomicU64::new(0));
+        let reset = Arc::new(AtomicBool::new(false));
+        let stop = Arc::new(AtomicBool::new(false));
+        let handle = {
+            let index = index.clone();
+            let shared = shared.clone();
+            let target = target.clone();
+            let gen = gen.clone();
+            let reset = reset.clone();
+            let stop = stop.clone();
+            thread::Builder::new()
+                .name("logsight-index".into())
+                .spawn(move || index_loop(index, shared, target, gen, reset, stop, enc))
+                .ok()
+        };
+        Indexer {
+            index,
+            data: shared,
+            target,
+            gen,
+            reset,
+            stop,
+            enc,
+            handle,
+        }
+    }
+
+    /// Point the indexer at a fresh mapping of a (possibly larger) file.
+    pub fn set_data(&self, data: Arc<Mapped>, len: u64) {
+        *self.data.lock().unwrap() = (data, len);
+        self.target.store(len, Ordering::Relaxed);
+        self.gen.fetch_add(1, Ordering::SeqCst);
+    }
+
+    /// File was truncated or rotated: drop the index and start over.
+    pub fn reset(&self, data: Arc<Mapped>, len: u64) {
+        self.reset.store(true, Ordering::SeqCst);
+        self.set_data(data, len);
+    }
+
+    pub fn encoding(&self) -> Encoding {
+        self.enc
+    }
+}
+
+impl Drop for Indexer {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::SeqCst);
+        self.gen.fetch_add(1, Ordering::SeqCst);
+        if let Some(h) = self.handle.take() {
+            let _ = h.join();
+        }
+    }
+}
+
+fn index_loop(
+    index: Arc<Mutex<LineIndex>>,
+    data: Arc<Mutex<(Arc<Mapped>, u64)>>,
+    target: Arc<AtomicU64>,
+    gen: Arc<AtomicU64>,
+    reset: Arc<AtomicBool>,
+    stop: Arc<AtomicBool>,
+    enc: Encoding,
+) {
+    let mut prev_data: Option<Arc<Mapped>> = None;
+    let mut seen_gen = u64::MAX;
+    while !stop.load(Ordering::SeqCst) {
+        let my_gen = gen.load(Ordering::SeqCst);
+        let (data_arc, len) = {
+            let g = data.lock().unwrap();
+            (g.0.clone(), g.1)
+        };
+        // The mapping was replaced: the previous trailing partial line is now
+        // continued, so drop it before scanning the tail.
+        if my_gen != seen_gen {
+            if let Some(old) = prev_data.take() {
+                let mut g = index.lock().unwrap();
+                rollback_partial(&old, &mut g, enc);
+            }
+            if reset.swap(false, Ordering::SeqCst) {
+                *index.lock().unwrap() = LineIndex::new();
+            }
+            seen_gen = my_gen;
+        }
+        prev_data = Some(data_arc.clone());
+
+        let end = len.min(target.load(Ordering::Relaxed)).min(data_arc.len() as u64);
+        let scanned = index.lock().unwrap().scanned;
+        if scanned >= end {
+            index.lock().unwrap().done = true;
+            thread::sleep(Duration::from_millis(40));
+            continue;
+        }
+        let t0 = Instant::now();
+        let complete = index_range(&data_arc, scanned, end, enc, &index, &|| {
+            gen.load(Ordering::SeqCst) != my_gen || stop.load(Ordering::SeqCst)
+        });
+        let ms = t0.elapsed().as_millis() as u64;
+        let mut g = index.lock().unwrap();
+        g.elapsed_ms += ms;
+        g.done = complete && g.scanned >= end;
+    }
+}
+
+/// Remove the trailing line that had no terminator from the index.
+pub fn rollback_partial(data: &[u8], idx: &mut LineIndex, _enc: Encoding) {
+    let Some(start) = idx.partial_start.take() else {
+        return;
+    };
+    let start = start as usize;
+    if idx.total_lines == 0 {
+        return;
+    }
+    let last = idx.total_lines - 1;
+    if last % LINES_PER_BLOCK == 0 && idx.starts.len() > 1 {
+        idx.starts.pop();
+    }
+    let end = data.len().min(start + levels::SCAN_LIMIT);
+    if start < data.len() {
+        let lvl = levels::classify(&data[start..end]);
+        idx.counts.sub(lvl);
+    }
+    idx.total_lines = last;
+    idx.scanned = start as u64;
+}
+
+
+/// Index `data[start..end)`, appending to `idx`. Publishes progress every
+/// [`PUBLISH_BYTES`] and checks `stop` at the same points.
+pub fn index_range(
+    data: &[u8],
+    start: u64,
+    end: u64,
+    enc: Encoding,
+    idx: &Mutex<LineIndex>,
+    stop: &dyn Fn() -> bool,
+) -> bool {
+    let nl_w = enc.nl_width();
+    let end = (end as usize).min(data.len());
+    let mut pos = start as usize;
+    let (mut total, mut partial) = {
+        let g = idx.lock().unwrap();
+        (g.total_lines, g.partial_start)
+    };
+    // Block start offsets discovered since the last publish. `total` is the
+    // absolute line counter (already published + pending), which keeps the
+    // 64-line block alignment correct across publishes.
+    let mut pending_starts: Vec<u64> = Vec::new();
+    let mut pending_counts = Counts::default();
+    let mut reported = pos;
+    let mut stopped = false;
+
+    // Publish progress and upper-bound the amount of state the scanner holds.
+    macro_rules! publish {
+        () => {{
+            let mut g = idx.lock().unwrap();
+            if !pending_starts.is_empty() {
+                g.starts.extend_from_slice(&pending_starts);
+                pending_starts.clear();
+            }
+            g.total_lines = total;
+            for k in 0..COUNT {
+                g.counts.0[k] += pending_counts.0[k];
+                pending_counts.0[k] = 0;
+            }
+            g.scanned = pos as u64;
+            g.partial_start = partial;
+        }};
+    }
+
+    while pos < end {
+        if pos - reported >= PUBLISH_BYTES {
+            publish!();
+            reported = pos;
+            if stop() {
+                stopped = true;
+                break;
+            }
+        }
+        let line_start = pos;
+        let (line_end, next) = match find_nl(&data[pos..end], enc) {
+            Some(n) => (pos + n, pos + n + nl_w),
+            None => (end, end),
+        };
+        // starts[0] is pre-seeded with 0 by LineIndex::new()
+        if total % LINES_PER_BLOCK == 0 && total > 0 {
+            pending_starts.push(line_start as u64);
+        }
+        let probe_end = line_end.min(line_start + levels::SCAN_LIMIT);
+        pending_counts.add(levels::classify(&data[line_start..probe_end]));
+        total += 1;
+        // `line_end == end` can only happen when no terminator was found, i.e.
+        // this is a trailing line that the file may still be writing to.
+        partial = if line_end == end {
+            Some(line_start as u64)
+        } else {
+            None
+        };
+        pos = next;
+    }
+
+    publish!();
+    !stopped
+}
+
+/// Byte range of `line` without its terminator (and without a trailing `\r`).
+pub fn line_range(data: &[u8], idx: &LineIndex, enc: Encoding, line: usize) -> Option<(usize, usize)> {
+    if line >= idx.total_lines {
+        return None;
+    }
+    let nl_w = enc.nl_width();
+    let block = line / LINES_PER_BLOCK;
+    let rem = line % LINES_PER_BLOCK;
+    let mut pos = *idx.starts.get(block)? as usize;
+    for _ in 0..rem {
+        let n = find_nl(data.get(pos..)?, enc)?;
+        pos += n + nl_w;
+        if pos > data.len() {
+            return None;
+        }
+    }
+    let mut end = match find_nl(data.get(pos..)?, enc) {
+        Some(n) => pos + n,
+        None => data.len(),
+    };
+    // trim CR (CRLF); for UTF-16 that is a two-byte unit
+    if nl_w == 1 {
+        if end > pos && data[end - 1] == b'\r' {
+            end -= 1;
+        }
+    } else if end >= pos + 2 {
+        match enc {
+            Encoding::Utf16Le => {
+                if data[end - 1] == 0 && data[end - 2] == 0x0D {
+                    end -= 2;
+                }
+            }
+            Encoding::Utf16Be => {
+                if data[end - 2] == 0 && data[end - 1] == 0x0D {
+                    end -= 2;
+                }
+            }
+            _ => {}
+        }
+    }
+    Some((pos, end))
+}
+
+/// Convenience: decoded text of one line.
+pub fn line_text(data: &[u8], idx: &LineIndex, enc: Encoding, line: usize) -> Option<String> {
+    let (a, b) = line_range(data, idx, enc, line)?;
+    Some(enc.decode(&data[a..b]).into_owned())
+}
+
+/// Classify a line by number (used by filter predicates / level counts in UI).
+pub fn line_level(data: &[u8], idx: &LineIndex, enc: Encoding, line: usize) -> Level {
+    match line_range(data, idx, enc, line) {
+        Some((a, b)) => levels::classify(&data[a..b.min(a + levels::SCAN_LIMIT)]),
+        None => Level::Unknown,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn build(bytes: &[u8]) -> (Arc<Mapped>, LineIndex) {
+        // write to a temp file so we exercise the real mmap path
+        let dir = std::env::temp_dir().join("logsight-tests");
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join(format!("idx-{}-{:?}.log", std::process::id(), std::thread::current().id()));
+        std::fs::write(&path, bytes).unwrap();
+        let src = Source::open(&path).unwrap();
+        let m = Mutex::new(LineIndex::new());
+        index_range(&src.data, 0, src.len, src.enc, &m, &|| false);
+        let out = m.into_inner().unwrap();
+        let _ = std::fs::remove_file(&path);
+        (src.data.clone(), out)
+    }
+
+    fn lines_of(bytes: &[u8]) -> Vec<String> {
+        let (data, idx) = build(bytes);
+        (0..idx.total_lines)
+            .map(|i| line_text(&data, &idx, Encoding::Utf8, i).unwrap())
+            .collect()
+    }
+
+    #[test]
+    fn simple_lines() {
+        assert_eq!(lines_of(b"a\nb\nc\n"), vec!["a", "b", "c"]);
+        assert_eq!(lines_of(b"a\nb\nc"), vec!["a", "b", "c"]);
+    }
+
+    #[test]
+    fn crlf_is_trimmed() {
+        assert_eq!(lines_of(b"a\r\nb\r\n"), vec!["a", "b"]);
+    }
+
+    #[test]
+    fn empty_file_has_no_lines() {
+        let (_, idx) = build(b"");
+        assert_eq!(idx.total_lines, 0);
+        assert!(idx.done || idx.scanned == 0);
+    }
+
+    #[test]
+    fn blank_lines_are_lines() {
+        assert_eq!(lines_of(b"a\n\nb\n"), vec!["a", "", "b"]);
+    }
+
+    #[test]
+    fn block_boundaries_resolve() {
+        let mut s = String::new();
+        for i in 0..1000 {
+            s.push_str(&format!("line-{i}\n"));
+        }
+        let got = lines_of(s.as_bytes());
+        assert_eq!(got.len(), 1000);
+        for (i, l) in got.iter().enumerate() {
+            assert_eq!(l, &format!("line-{i}"), "mismatch at {i}");
+        }
+    }
+
+    #[test]
+    fn huge_single_line() {
+        let mut v = vec![b'x'; 1 << 20];
+        v.push(b'\n');
+        v.extend_from_slice(b"tail\n");
+        let got = lines_of(&v);
+        assert_eq!(got.len(), 2);
+        assert_eq!(got[0].len(), 1 << 20);
+        assert_eq!(got[1], "tail");
+    }
+
+    #[test]
+    fn counts_only_prefix() {
+        let (_, idx) = build(b"INFO ok\nERROR no\nnope\nWARN hmm\n");
+        assert_eq!(idx.total_lines, 4);
+        assert_eq!(idx.counts.get(Level::Info), 1);
+        assert_eq!(idx.counts.get(Level::Error), 1);
+        assert_eq!(idx.counts.get(Level::Warn), 1);
+        assert_eq!(idx.counts.get(Level::Unknown), 1);
+    }
+
+    #[test]
+    fn partial_tail_is_rolled_back_then_reindexed() {
+        let dir = std::env::temp_dir().join("logsight-tests");
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join(format!("grow-{}.log", std::process::id()));
+        std::fs::write(&path, b"one\ntw").unwrap();
+        let mut src = Source::open(&path).unwrap();
+        let m = Mutex::new(LineIndex::new());
+        index_range(&src.data, 0, src.len, src.enc, &m, &|| false);
+        {
+            let mut g = m.lock().unwrap();
+            assert_eq!(g.total_lines, 2);
+            assert_eq!(g.partial_start, Some(4));
+            rollback_partial(&src.data, &mut g, src.enc);
+            assert_eq!(g.total_lines, 1);
+            assert_eq!(g.scanned, 4);
+        }
+        // file grows: finish the second line and append a third. Use an
+        // append handle: Windows refuses to truncate a file that this process
+        // still has mapped.
+        {
+            use std::io::Write;
+            let mut f = std::fs::OpenOptions::new().append(true).open(&path).unwrap();
+            f.write_all(b"o\nthree\n").unwrap();
+        }
+        assert!(src.refresh().unwrap());
+        index_range(&src.data, 4, src.len, src.enc, &m, &|| false);
+        let g = m.lock().unwrap();
+        assert_eq!(g.total_lines, 3);
+        assert_eq!(line_text(&src.data, &g, src.enc, 1).unwrap(), "two");
+        assert_eq!(line_text(&src.data, &g, src.enc, 2).unwrap(), "three");
+        drop(g);
+        let _ = std::fs::remove_file(&path);
+    }
+}
