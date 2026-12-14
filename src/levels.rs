@@ -30,6 +30,16 @@ pub const ALL: [Level; COUNT] = [
     Level::Unknown,
 ];
 
+/// Every level except `Unknown`: the ones a log actually declares, and the ones
+/// the density map and its chips name.
+pub const KNOWN: [Level; COUNT - 1] = [
+    Level::Error,
+    Level::Warn,
+    Level::Info,
+    Level::Debug,
+    Level::Trace,
+];
+
 impl Level {
     pub const fn label(self) -> &'static str {
         match self {

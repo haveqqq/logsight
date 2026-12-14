@@ -31,7 +31,8 @@ Es übernimmt nur die Hälfte „große Datei + Log-Färbung“ von Werkzeugen w
 - **UI auf Englisch / Chinesisch (vereinfacht und traditionell) / Deutsch** — sofortiger Wechsel, standardmäßig Systemsprache, Community-Übersetzungen aus `locales/` neben der EXE (kein Neubauen)
 - **Noto Sans Mono CJK SC enthalten** (OFL 1.1): Latein, Kyrillisch, Chinesisch, Japanisch und Koreanisch erscheinen ohne Tofu und bleiben spaltengenau
 - Kodierungserkennung mit manueller Auswahl: UTF-8, UTF-16LE/BE, GBK, Big5, Shift_JIS, Windows-1252; ungültige Bytes werden zu `U+FFFD`, keine Zeile geht verloren
-- **horizontales Scrollen + Zeilendetail** — Zeilen werden nie umbrochen, die Zeilennummern bleiben stehen; Shift+Mausrad, `←/→` und `Home/End` scrollen seitwärts, lange Zeilen werden erst bei 32 KiB gekürzt; ein Klick auf eine Zeile zeigt den **Volltext** im unteren Panel (markierbar, kopierbar, `Esc` schließt)
+- **horizontales Scrollen + rechte Seitenleiste** — Zeilen werden nie umbrochen, die Zeilennummern bleiben stehen; Shift+Mausrad, `←/→` und `Home/End` scrollen seitwärts, lange Zeilen werden erst bei 32 KiB gekürzt; ein Klick auf eine Zeile zeigt den **Volltext** in der rechten Seitenleiste (markierbar, kopierbar, `Esc` schließt)
+- **Dichtekarte** in dieser Seitenleiste — der ganzen Datei als ein senkrechter Streifen, eingefärbt danach, wo sich ERROR/WARN/INFO häufen; Klick oder Ziehen springt dorthin, der sichtbare Bereich ist umrahmt, und die Stufenzahlen darunter filtern genau wie die Kopfzeile (`Ctrl+]` schaltet die Seitenleiste, an der Kante ziehen ändert die Breite)
 
 ## Screenshots
 
@@ -40,10 +41,11 @@ Echte Screenshots des Release-Builds auf einem Demo-Log (INFO/WARN/ERROR/DEBUG, 
 | Hauptfenster | Zeilendetail |
 |---|---|
 | ![Englisches Hauptfenster](docs/screenshots/main-en.png) | ![Zeilendetail](docs/screenshots/detail-en.png) |
-| Level-Farben, Filterleiste, horizontaler Scrollbalken | Eine angeklickte 6-KB-Zeile mit Volltext im unteren Panel |
+| Level-Farben, Filterleiste, rechte Seitenleiste mit der Dichtekarte | Eine angeklickte 6-KB-Zeile mit Volltext im Detail-Tab der Seitenleiste |
 
-Chinesische Oberfläche und der „N neue Zeilen“-Knopf beim pausierten Folgen: [main-zh.png](docs/screenshots/main-zh.png),
-[follow-zh.png](docs/screenshots/follow-zh.png).
+Chinesische Oberfläche, der „N neue Zeilen“-Knopf beim pausierten Folgen und eine JSONL-Zeile mit ihren Feldern:
+[main-zh.png](docs/screenshots/main-zh.png), [follow-zh.png](docs/screenshots/follow-zh.png),
+[detail-json-zh.png](docs/screenshots/detail-json-zh.png).
 
 ## Bauen
 
@@ -89,13 +91,14 @@ Nicht übersetzte Strings finden: mit `--lang en-XA` starten; alle übersetzten 
 
 | Bereich | Inhalt |
 |---------|--------|
-| Kopfzeile | Öffnen · Dateiname + Größe · Suchfeld · `Aa` · `.*` · nur Treffer · Folgen · Regeln neu laden · **Sprache** · **Kodierung** |
+| Kopfzeile | Öffnen · Dateiname + Größe · Suchfeld · `Aa` · `.*` · nur Treffer · Folgen · Regeln neu laden · Seitenleiste · **Sprache** · **Kodierung** |
 | Filterleiste | `alle` + `ERROR / WARN / INFO / DEBUG / TRACE / OTHER`-Chips mit Zeilenzahlen |
 | Hauptbereich | Zeilennummern (bleiben beim seitlichen Scrollen stehen) + virtuelles Scrollen, Level-Farben, Zeitstempel, JSON-Schlüssel/Strings/Zahlen, ERROR-Zeilen mit rotem Hintergrund, horizontaler Scrollbalken unten |
-| Zeilendetail | Klick auf eine Zeile öffnet ein 240 px hohes Panel mit dem Volltext (umgebrochen, markierbar, kopierbar) sowie `Kopieren` / `Schließen`; `Esc` schließt, erneuter Klick auf dieselbe Zeile schaltet um |
+| Seitenleiste · Karte | senkrechter Dichtestreifen der ganzen Datei (ERROR/WARN/INFO-Farben), Klick oder Ziehen springt zur Zeile, der sichtbare Bereich ist umrahmt; die Stufenzahlen darunter schalten denselben Filter wie die Kopfzeile; unter 900 px Fensterbreite startet die Seitenleiste eingeklappt, Zustand, Tab und Breite werden gemerkt |
+| Seitenleiste · Detail | Klick auf eine Zeile zeigt den Volltext (umgebrochen, markierbar, kopierbar) sowie `Kopieren` / `Schließen`; eine gültige JSON-Zeile listet zusätzlich ihre Felder (`key / value`, verschachtelte Werte als kompaktes JSON, jedes Feld vollständig kopierbar); `Esc` schließt, erneuter Klick auf dieselbe Zeile schaltet um |
 | Statusleiste | aktuelle Zeile / sichtbare Zeilen · Kodierung (automatisch/manuell) · Indexfortschritt oder -dauer · Trefferzahl und Suchdauer · Working Set / privater Speicher |
 
-Tastenkürzel: `Ctrl+O` öffnen · `Ctrl+F` Suche · `Ctrl+R` Regeln neu laden · `Esc` Detail schließen / Suche leeren.
+Tastenkürzel: `Ctrl+O` öffnen · `Ctrl+F` Suche · `Ctrl+R` Regeln neu laden · `Ctrl+]` rechte Seitenleiste · `Esc` Detail schließen / Suche leeren.
 `↑/↓` und `PageUp/PageDown` scrollen vertikal, `←/→`, `Home/End` und `Shift+Mausrad` horizontal (die Zeilennummern bleiben stehen).
 
 ## Konfiguration

@@ -25,11 +25,21 @@ ui.rules_error: "規則：{error}"
 ui.stale: "檔案已成長 — 結果已過期"
 ui.follow_new: "{count} 條新日誌 ↓"
 ui.follow_new_tip: "跳到最新日誌並繼續跟隨"
+ui.sidebar_tip: "右側欄：地圖與行詳情（Ctrl+]）"
+
+sidebar.map: "地圖"
+sidebar.detail: "詳情"
+
+map.empty: "尚未建立索引"
+map.level_tip: "顯示或隱藏此等級（與頂列一致）"
 
 detail.title: "第 {line} 行"
 detail.size: "{bytes} 位元組 · {chars} 字元"
 detail.copy: "複製"
 detail.close: "關閉"
+detail.empty: "點擊一行查看詳情"
+detail.not_json: "不是合法 JSON"
+detail.copy_field_tip: "複製此欄位"
 
 status.line: "行 {line} / {total}"
 status.shown: "（顯示 {count} 行）"

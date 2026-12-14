@@ -11,3 +11,4 @@ pub mod i18n;
 pub mod levels;
 pub mod render;
 pub mod search;
+pub mod sidebar;

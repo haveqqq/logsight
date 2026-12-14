@@ -26,9 +26,12 @@ viewer, not an editor.
 - level filters with counts, literal/regex search, "only matching lines", follow-tail
 - syslog / logback / Python / JSONL highlighting, `logsight.toml` for extra rules
 - single executable, no runtime dependencies
-- **horizontal scrolling + line detail** — rows never wrap and the line-number gutter stays fixed;
+- **horizontal scrolling + right sidebar** — rows never wrap and the line-number gutter stays fixed;
   Shift+wheel, ←/→ and Home/End scroll sideways, and the on-screen cutoff for long lines is 32 KiB;
-  click any row to read its **full text** in a bottom panel (selectable, copyable, Esc closes)
+  click any row to read its **full text** in the right sidebar (selectable, copyable, Esc closes)
+- **density map** in that sidebar — one vertical strip for the whole file, coloured by where
+  ERROR/WARN/INFO pile up; click or drag it to jump, the visible range is marked, and the level
+  counts underneath filter exactly like the top bar (`Ctrl+]` toggles the sidebar, drag its edge to resize)
 - **English / 简体中文 UI** — switches instantly, follows the system language by default, and
   takes community translations from a `locales/` folder next to the exe (no rebuild)
 - **bundled Noto Sans Mono CJK SC** (OFL 1.1): Latin, Cyrillic, Chinese, Japanese and Korean
@@ -43,10 +46,10 @@ Real screenshots of the release build on a demo log (INFO/WARN/ERROR/DEBUG, JSON
 | Main window | Line detail |
 |---|---|
 | ![English main window](docs/screenshots/main-en.png) | ![Line detail panel](docs/screenshots/detail-en.png) |
-| Level colours, filter bar, horizontal scroll bar | A clicked 6 KB line, full text in the bottom panel |
+| Level colours, filter bar, right sidebar on the density map | A clicked 6 KB line, full text in the sidebar's detail tab |
 
-Chinese UI and the follow-tail “N new lines” button: [main-zh.png](docs/screenshots/main-zh.png),
-[follow-zh.png](docs/screenshots/follow-zh.png).
+Chinese UI, the follow-tail “N new lines” button, and a JSONL line with its fields: [main-zh.png](docs/screenshots/main-zh.png),
+[follow-zh.png](docs/screenshots/follow-zh.png), [detail-json-zh.png](docs/screenshots/detail-json-zh.png).
 
 ## Build
 
@@ -96,13 +99,14 @@ becomes `[!!key!!]`, so anything that still reads like English is missing from t
 
 | Area | Contents |
 |------|----------|
-| top bar | Open · file name + size · search box · `Aa` (case) · `.*` (regex) · only matches · follow · reload rules · **language** · **encoding** |
+| top bar | Open · file name + size · search box · `Aa` (case) · `.*` (regex) · only matches · follow · reload rules · sidebar toggle · **language** · **encoding** |
 | filter bar | `all` + `ERROR / WARN / INFO / DEBUG / TRACE / OTHER` chips with line counts, rule errors, notices |
 | main area | line numbers (fixed while the content scrolls sideways) + virtual scroll; level colours; timestamps grey; JSON keys/strings/numbers coloured; ERROR rows have a dark red background and a red bar on the left; horizontal scroll bar at the bottom |
-| line detail | clicking any row opens a 240 px bottom panel with the full line (wrapped, selectable, copyable) plus `copy` / `close` buttons; `Esc` closes it, clicking the same row toggles |
+| right sidebar · map | a vertical density strip of the whole file (ERROR/WARN/INFO colours), a click or drag jumps to that line, the visible range is outlined; the level counts underneath toggle the same filter as the top bar; a narrow window (< 900 px) starts with the sidebar collapsed, and it is persisted with its tab and width |
+| right sidebar · detail | clicking any row shows the full line (wrapped, selectable, copyable) with `copy` / `close`; a valid JSON line also lists its fields (`key / value`, nested values as compact JSON, each field copyable in full); `Esc` closes it, clicking the same row toggles |
 | status bar | current line / visible rows · encoding + `auto-detected`/`manual` · index progress or index time · match count + scan time · working set / private memory |
 
-Shortcuts: `Ctrl+O` open · `Ctrl+F` focus search · `Ctrl+R` reload rules · `Esc` close detail / clear search.
+Shortcuts: `Ctrl+O` open · `Ctrl+F` focus search · `Ctrl+R` reload rules · `Ctrl+]` toggle the right sidebar · `Esc` close detail / clear search.
 `↑/↓` and `PageUp/PageDown` scroll vertically; `←/→`, `Home/End` and `Shift+wheel` scroll sideways (the line-number gutter stays put).
 
 Typing in the search box triggers a debounce-free scan of the whole file; while it runs the

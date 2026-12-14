@@ -120,6 +120,16 @@ impl FollowState {
         self.truncation = true;
     }
 
+    /// The user asked to look somewhere else — a click on the density map, a
+    /// `--goto` line. That is the same thing as scrolling up: stop sticking to
+    /// the bottom, without inventing unseen lines.
+    pub fn on_jump(&mut self) {
+        if !self.paused {
+            self.paused = true;
+            self.seen = self.total;
+        }
+    }
+
     /// "Jump to the newest line" — the button click or re-enabling follow.
     pub fn request_resume(&mut self) {
         self.paused = false;
@@ -248,6 +258,34 @@ mod tests {
         assert!(!f.take_resume(), "one frame only");
         assert_eq!(f.on_grow(125), 5);
         assert!(!f.button_visible(), "following again, nothing pending");
+    }
+
+    #[test]
+    fn a_jump_away_from_the_tail_pauses_following() {
+        let mut f = FollowState::new(100);
+        bottom(&mut f, 100);
+        assert!(f.pinned());
+
+        f.on_jump();
+        assert!(!f.pinned(), "a map jump stops sticking to the bottom");
+        assert!(!f.button_visible(), "nothing is pending yet");
+        assert!(!f.take_resume(), "and it does not snap back to the end");
+
+        // Growth after the jump is unseen, exactly as if the user had scrolled.
+        assert_eq!(f.on_grow(104), 4);
+        assert_eq!(f.new_lines(), 4);
+        assert!(f.button_visible());
+
+        // A second jump while paused keeps the pending count.
+        f.on_jump();
+        assert_eq!(f.new_lines(), 4);
+        assert!(!f.take_resume());
+
+        // Scrolling back to the bottom resumes following.
+        bottom(&mut f, 104);
+        assert!(f.pinned());
+        assert!(f.take_resume(), "snap onto the exact bottom so egui sticks again");
+        assert_eq!(f.new_lines(), 0);
     }
 
     #[test]

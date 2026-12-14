@@ -25,11 +25,21 @@ ui.rules_error: "rules: {error}"
 ui.stale: "file grew — results stale"
 ui.follow_new: "{count} new lines ↓"
 ui.follow_new_tip: "jump to the newest lines and keep following"
+ui.sidebar_tip: "right sidebar: map and line detail (Ctrl+])"
+
+sidebar.map: "map"
+sidebar.detail: "detail"
+
+map.empty: "nothing indexed yet"
+map.level_tip: "show or hide this level (same as the top bar)"
 
 detail.title: "line {line}"
 detail.size: "{bytes} bytes · {chars} chars"
 detail.copy: "copy"
 detail.close: "close"
+detail.empty: "click a line to see its details"
+detail.not_json: "not valid JSON"
+detail.copy_field_tip: "copy this field"
 
 status.line: "line {line} / {total}"
 status.shown: "({count} shown)"

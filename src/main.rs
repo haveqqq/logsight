@@ -20,6 +20,7 @@ use logsight::highlight::RuleSet;
 use logsight::levels::{self, Level, COUNT};
 use logsight::render::{self, palette, RowCache, RowSpec};
 use logsight::search::{Matcher, Query, ScanCtl};
+use logsight::sidebar::{self, Tab};
 use logsight::{config, fonts, i18n};
 
 #[derive(Parser, Debug)]
@@ -51,6 +52,14 @@ struct Cli {
     /// UI language: auto (system), en, zh-CN, or en-XA (pseudo-locale, testing)
     #[arg(long, value_name = "LANG")]
     lang: Option<String>,
+
+    /// Show the right sidebar on this tab: map or detail
+    #[arg(long, value_name = "TAB")]
+    sidebar: Option<String>,
+
+    /// Select and scroll to this line (1-based) once the index reaches it
+    #[arg(long, value_name = "LINE")]
+    goto: Option<usize>,
 
     /// Open a window, scroll 10 000 rows, print frame timings, then exit
     #[arg(long)]
@@ -118,6 +127,12 @@ fn main() {
             }
             if cli.follow {
                 app.set_follow(true);
+            }
+            if let Some(tab) = cli.sidebar.as_deref().and_then(Tab::parse) {
+                app.show_sidebar(tab);
+            }
+            if let Some(line) = cli.goto {
+                app.goto(line);
             }
             if cli.bench_scroll {
                 app.start_scroll_bench(10_000, 40);
@@ -214,6 +229,11 @@ fn run_bench(path: &PathBuf) -> Result<(), String> {
     println!("  lines           {lines}");
     println!("  open (mmap)     {open_ms:.1} ms");
     println!("  index complete  {index_ms:.1} ms  ({blocks} block offsets, {:.2} MB)", blocks as f64 * 8.0 / (1024.0 * 1024.0));
+    println!(
+        "  density map     {} blocks x 3 B = {:.2} MB (map buckets are derived from this)",
+        idx.block_levels.len(),
+        idx.block_levels.len() as f64 * 3.0 / (1024.0 * 1024.0)
+    );
     println!("  first screen    {first_ms:.1} ms  ({first_rows} rows decoded+highlighted+laid out, headless)");
     println!("  index check     {blocks_checked} blocks x {} lines verified, {blocks_bad} mismatches", file::LINES_PER_BLOCK);
     println!(
@@ -423,8 +443,12 @@ struct ScrollBench {
 /// one pass instead of re-mapping and re-laying out once per event.
 const GROWTH_INTERVAL: Duration = Duration::from_millis(50);
 
-/// Height of the line-detail panel (spec: 220–260 px).
-const DETAIL_HEIGHT: f32 = 240.0;
+/// Height reserved under the density map for the level-count chips. They wrap,
+/// so the row count depends on the panel width *and* the translation — the
+/// widest case (a narrow panel, German labels) needs three rows of ~30 px.
+const MAP_CHIPS_HEIGHT: f32 = 96.0;
+/// Sidebar toggle glyph (a column with entries).
+const SIDEBAR_ICON: &str = "▤";
 /// Arrow-key step for horizontal scrolling, in characters.
 const HSCROLL_STEP_CHARS: f32 = 8.0;
 
@@ -473,6 +497,26 @@ struct App {
     /// so a 100 KiB line is decoded once, not every frame).
     detail: DetailState,
     detail_text: String,
+    /// Parsed shape of the selected line, derived with `detail_text` so the JSON
+    /// is not re-parsed every frame either.
+    detail_json: detail::JsonView,
+
+    /// Right sidebar: which tab, whether it is open, remembered width.
+    sidebar: sidebar::State,
+    /// `sidebar_open` as it was stored, used once the window width is known (a
+    /// narrow window starts collapsed).
+    sidebar_saved_open: Option<bool>,
+    /// A drag moved the panel width and it has not been written to the config
+    /// file yet.
+    sidebar_width_dirty: bool,
+    /// One-shot: scroll the log view to this line on the next frame.
+    scroll_jump: Option<usize>,
+    /// One-shot: select this line as soon as the index can resolve it (`--goto`).
+    pending_select: Option<usize>,
+    /// Top row of the log view as a file line, and how many rows fit: what the
+    /// map's viewport marker points at.
+    view_top_line: usize,
+    view_rows: usize,
 
     /// Persisted language setting (`auto` / `en` / `zh-CN`).
     language: String,
@@ -521,6 +565,16 @@ impl App {
         // Derived from the face's metrics, so it follows the font size.
         let row_height = cc.egui_ctx.fonts_mut(|f| f.row_height(&font)).round() + 3.0;
         let char_w = cc.egui_ctx.fonts_mut(|f| f.glyph_width(&font, '0')).max(1.0);
+        // The window size is not known yet; `INFINITY` means "wide", so the
+        // sidebar opens unless it was explicitly closed, and the first frame
+        // re-decides with the real width (a narrow window starts collapsed).
+        let saved = config::load_sidebar(Some(&settings_path));
+        let sidebar = sidebar::State::restore(
+            saved.open,
+            saved.tab.as_deref().and_then(Tab::parse),
+            saved.width.unwrap_or(sidebar::WIDTH_DEFAULT),
+            f32::INFINITY,
+        );
         App {
             t0,
             ctx: cc.egui_ctx.clone(),
@@ -550,6 +604,14 @@ impl App {
             viewport_w: 0.0,
             detail: DetailState::new(),
             detail_text: String::new(),
+            detail_json: detail::JsonView::Invalid,
+            sidebar,
+            sidebar_saved_open: saved.open,
+            sidebar_width_dirty: false,
+            scroll_jump: None,
+            pending_select: None,
+            view_top_line: 0,
+            view_rows: 0,
             language,
             enc_choice: None,
             ui: Ui::default(),
@@ -659,8 +721,11 @@ impl App {
         self.last_growth = None;
         self.max_line_len = 0;
         self.reset_hscroll();
-        self.detail.close();
-        self.detail_text.clear();
+        self.clear_detail();
+        self.pending_select = None;
+        self.scroll_jump = None;
+        self.view_top_line = 0;
+        self.view_rows = 0;
 
         match Source::open(&path) {
             Ok(src) => {
@@ -865,8 +930,7 @@ impl App {
                 self.current_line = 0;
                 self.max_line_len = 0;
                 self.reset_hscroll();
-                self.detail.close();
-                self.detail_text.clear();
+                self.clear_detail();
                 self.follow_state.on_truncate();
                 self.result_stale = true;
                 self.index_done = false;
@@ -1103,6 +1167,13 @@ impl App {
                 }
                 if ui.button(i18n::tr("ui.reload_rules")).clicked() {
                     self.reload_rules();
+                }
+                if ui
+                    .selectable_label(self.sidebar.open, SIDEBAR_ICON)
+                    .on_hover_text(i18n::tr("ui.sidebar_tip"))
+                    .clicked()
+                {
+                    self.toggle_sidebar();
                 }
                 let now = (self.ui.search.clone(), self.ui.case_sensitive, self.ui.regex);
                 if now != prev {
@@ -1376,6 +1447,17 @@ impl App {
                     let bottom = (rows as f32 * row_h - ui.available_height()).max(0.0);
                     area = area.vertical_scroll_offset(bottom);
                 }
+                if let Some(line) = self.scroll_jump.take() {
+                    // A map click / `--goto` wins over sticking: an explicit
+                    // offset is honoured, and the follow state machine pauses
+                    // by itself once it sees the viewport is no longer at the
+                    // bottom.
+                    let row = match &subset {
+                        Some(s) => sidebar::row_of_line(s, line),
+                        None => line.min(rows.saturating_sub(1)),
+                    };
+                    area = area.vertical_scroll_offset(row as f32 * row_h);
+                }
                 if let Some(x) = self.h_target.take() {
                     area = area.horizontal_scroll_offset(x);
                 }
@@ -1401,7 +1483,13 @@ impl App {
                                 .and_then(|s| s.get(first).copied())
                                 .unwrap_or(first);
                         }
+                        // The map marks this row whether following or not.
+                        self.view_top_line = subset
+                            .as_ref()
+                            .and_then(|s| s.get(first).copied())
+                            .unwrap_or(first);
                     });
+                self.view_rows = (out.inner_rect.height() / row_h).ceil() as usize;
                 // Remember the geometry; the offset is whatever egui ended up
                 // with after wheel, scrollbar drag and the exact clamp.
                 self.content_w = content_w;
@@ -1605,21 +1693,34 @@ impl App {
         );
     }
 
-    /// Open the detail panel for `line`, or close it when that row is already
-    /// the selected one.
+    /// Open the detail tab for `line`, or close the selection when that row is
+    /// already the selected one.
     fn toggle_detail(&mut self, line: usize) {
         self.detail.toggle(line);
         if self.detail.is_open() {
             self.refresh_detail_text();
+            // Clicking a row is a request to read it: bring the detail tab up
+            // (and the sidebar with it) instead of leaving the click invisible.
+            if !self.sidebar.open || self.sidebar.tab != Tab::Detail {
+                self.sidebar.show(Tab::Detail);
+                self.save_sidebar();
+            }
         } else {
-            self.detail_text.clear();
+            self.clear_detail();
         }
     }
 
-    /// Re-decode the selected line in full (no 32 KiB cutoff). Called when the
-    /// selection moves, not every frame.
+    fn clear_detail(&mut self) {
+        self.detail.close();
+        self.detail_text.clear();
+        self.detail_json = detail::JsonView::Invalid;
+    }
+
+    /// Re-decode the selected line in full (no 32 KiB cutoff) and parse it as
+    /// JSON. Called when the selection moves, not every frame.
     fn refresh_detail_text(&mut self) {
         self.detail_text.clear();
+        self.detail_json = detail::JsonView::Invalid;
         let Some(line) = self.detail.line() else {
             return;
         };
@@ -1631,62 +1732,323 @@ impl App {
             None => None,
         };
         match found {
-            Some(text) => self.detail_text = text,
-            // The line vanished (truncated/rotated file): drop the panel.
-            None => self.detail.close(),
+            Some(text) => {
+                self.detail_json = detail::json_view(&text);
+                self.detail_text = text;
+            }
+            // The line vanished (truncated/rotated file): drop the selection.
+            None => self.clear_detail(),
         }
     }
 
-    /// Bottom panel with the full text of the clicked row: wrapped, selectable,
-    /// with Copy and Close buttons.
-    fn detail_panel(&mut self, ui: &mut egui::Ui) {
+    // -------------------------------------------------------------- sidebar
+
+    fn toggle_sidebar(&mut self) {
+        self.sidebar.toggle();
+        self.save_sidebar();
+    }
+
+    fn show_sidebar(&mut self, tab: Tab) {
+        self.sidebar.show(tab);
+        self.save_sidebar();
+    }
+
+    /// `--goto N` (1-based): select and scroll there once the index reaches it.
+    fn goto(&mut self, line: usize) {
+        self.pending_select = Some(line.saturating_sub(1));
+    }
+
+    /// Persist open/tab/width. Called on user actions only, never per frame.
+    fn save_sidebar(&mut self) {
+        self.sidebar_width_dirty = false;
+        let state = config::Sidebar {
+            open: Some(self.sidebar.open),
+            tab: Some(self.sidebar.tab.as_str().to_string()),
+            width: Some(self.sidebar.width),
+        };
+        if let Err(e) = config::save_sidebar(&self.settings_path, &state) {
+            self.notice = Some(i18n::tr_args(
+                "notice.settings_failed",
+                &[("error", &e.to_string())],
+            ));
+            self.notice_err = true;
+        }
+    }
+
+    /// `--goto` runs before the index has resolved the line, so apply it on the
+    /// first frame that can.
+    fn resolve_pending_select(&mut self) {
+        let Some(line) = self.pending_select else {
+            return;
+        };
+        if line >= self.total_lines {
+            return;
+        }
+        self.pending_select = None;
+        self.detail.open(line);
+        self.refresh_detail_text();
+        self.follow_state.on_jump();
+        self.scroll_jump = Some(line);
+    }
+
+    // -------------------------------------------------------- right sidebar
+
+    /// The right panel: a tab strip, then either the density map or the detail
+    /// of the selected line. Nothing is drawn while the sidebar is closed, so
+    /// the log view keeps the full width.
+    fn sidebar_ui(&mut self, ui: &mut egui::Ui) {
+        if !self.sidebar.open {
+            return;
+        }
+        let mut tab = self.sidebar.tab;
+        let mut close = false;
+        let resp = egui::Panel::right("sidebar")
+            .resizable(true)
+            .default_size(self.sidebar.width)
+            .size_range(sidebar::WIDTH_MIN..=sidebar::WIDTH_MAX)
+            .show(ui, |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    if ui
+                        .selectable_label(tab == Tab::Map, i18n::tr("sidebar.map"))
+                        .clicked()
+                    {
+                        tab = Tab::Map;
+                    }
+                    if ui
+                        .selectable_label(tab == Tab::Detail, i18n::tr("sidebar.detail"))
+                        .clicked()
+                    {
+                        tab = Tab::Detail;
+                    }
+                    // Pushed to the right edge so the tabs stay left-aligned.
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui
+                            .small_button("×")
+                            .on_hover_text(i18n::tr("ui.sidebar_tip"))
+                            .clicked()
+                        {
+                            close = true;
+                        }
+                    });
+                });
+                ui.separator();
+                match tab {
+                    Tab::Map => self.map_page(ui),
+                    Tab::Detail => self.detail_page(ui),
+                }
+            });
+        // A drag changes egui's own panel width, which is what comes back here.
+        let width = sidebar::clamp_width(resp.response.rect.width());
+        if (width - self.sidebar.width).abs() > 0.5 {
+            self.sidebar.width = width;
+            self.sidebar_width_dirty = true;
+        }
+        // Persist what the drag ended at: while the button is down only mark it
+        // dirty (a write per frame of a drag is pointless), and write on the
+        // first frame with the button up again.
+        if self.sidebar_width_dirty && !ui.ctx().input(|i| i.pointer.primary_down()) {
+            self.save_sidebar();
+        }
+        if tab != self.sidebar.tab {
+            self.sidebar.set_tab(tab);
+            self.save_sidebar();
+        }
+        if close {
+            self.sidebar.open = false;
+            self.save_sidebar();
+        }
+    }
+
+    /// Density map: one row per bucket of the index, the visible range marked,
+    /// and the level counts underneath.
+    fn map_page(&mut self, ui: &mut egui::Ui) {
+        // Aggregate under the lock, draw outside it. That is one addition per
+        // index block, so even a 6.5 M-line file (~100 K blocks) costs a
+        // fraction of a millisecond per frame — no cache, nothing to invalidate.
+        let src_len = self.src.as_ref().map(|s| s.len);
+        let (buckets, indexed_lines, covered) = {
+            let g = self.index.lock().unwrap();
+            let covered = match src_len {
+                Some(len) => g.progress(len),
+                None => 0.0,
+            };
+            (
+                sidebar::aggregate(&g.block_levels),
+                g.block_levels.len() * file::LINES_PER_BLOCK,
+                covered,
+            )
+        };
+        let height = (ui.available_height() - MAP_CHIPS_HEIGHT).max(80.0);
+        let (rect, resp) = ui.allocate_exact_size(
+            egui::vec2(ui.available_width(), height),
+            egui::Sense::click_and_drag(),
+        );
+        let painter = ui.painter_at(rect);
+        painter.rect_filled(rect, 2.0, palette::BG);
+        let covered_h = rect.height() * covered.clamp(0.0, 1.0);
+        if buckets.is_empty() || indexed_lines == 0 {
+            painter.text(
+                rect.center(),
+                egui::Align2::CENTER_CENTER,
+                i18n::tr("map.empty"),
+                egui::FontId::proportional(13.0),
+                palette::GUTTER,
+            );
+        } else {
+            // The indexed part of the map is what has data; the rest stays dark
+            // until the index pass gets there, so the map never blocks a frame.
+            let bucket_h = covered_h / buckets.len() as f32;
+            for (i, b) in buckets.iter().enumerate() {
+                let y0 = rect.top() + i as f32 * bucket_h;
+                let y1 = (y0 + bucket_h.max(1.0)).min(rect.bottom());
+                let lines = b.lines.max(1) as f32;
+                let mut x = rect.left();
+                // Stacked density: how much of the bucket is ERROR/WARN/INFO.
+                for (n, color) in [
+                    (b.error, palette::level(Level::Error)),
+                    (b.warn, palette::level(Level::Warn)),
+                    (b.info, palette::level(Level::Info)),
+                ] {
+                    if n == 0 {
+                        continue;
+                    }
+                    let seg = (rect.width() * n as f32 / lines).min(rect.right() - x);
+                    if seg <= 0.0 {
+                        continue;
+                    }
+                    painter.rect_filled(
+                        egui::Rect::from_min_max(egui::pos2(x, y0), egui::pos2(x + seg, y1)),
+                        0.0,
+                        color,
+                    );
+                    x += seg;
+                }
+            }
+            // Where the log view is looking right now.
+            let top = sidebar::line_fraction(self.view_top_line, indexed_lines, covered);
+            let bottom = sidebar::line_fraction(
+                self.view_top_line + self.view_rows.max(1),
+                indexed_lines,
+                covered,
+            );
+            let y0 = rect.top() + rect.height() * top;
+            // A screenful of rows is a hairline on a big file, and at the very
+            // top or bottom it would sit on the map's edge and disappear: keep
+            // the marker at least 3 px tall and one pixel inside.
+            let y0 = y0.clamp(rect.top() + 1.0, rect.bottom() - 4.0);
+            let y1 = (rect.top() + rect.height() * bottom)
+                .max(y0 + 3.0)
+                .min(rect.bottom() - 1.0);
+            painter.rect_stroke(
+                egui::Rect::from_min_max(
+                    egui::pos2(rect.left(), y0),
+                    egui::pos2(rect.right(), y1),
+                ),
+                0.0,
+                egui::Stroke::new(1.0, palette::TEXT),
+                egui::StrokeKind::Inside,
+            );
+        }
+        if resp.clicked() || resp.dragged() {
+            if let Some(pos) = resp.interact_pointer_pos() {
+                let fraction = (pos.y - rect.top()) / rect.height().max(1.0);
+                // An explicit jump overrides egui's stick-to-bottom, so the
+                // follow state has to stop pinning first (same as a scroll).
+                self.follow_state.on_jump();
+                self.scroll_jump = Some(sidebar::line_at(fraction, indexed_lines, covered));
+            }
+        }
+        ui.add_space(6.0);
+        // Same chips as the filter bar, so a click here means exactly that.
+        ui.horizontal_wrapped(|ui| {
+            for l in levels::KNOWN {
+                let i = l.idx();
+                let text = egui::RichText::new(format!("{} {}", l.label(), self.counts.get(l)))
+                    .color(if self.level_filter[i] {
+                        palette::level(l)
+                    } else {
+                        palette::GUTTER
+                    });
+                if ui
+                    .selectable_label(self.level_filter[i], text)
+                    .on_hover_text(i18n::tr("map.level_tip"))
+                    .clicked()
+                {
+                    self.level_filter[i] = !self.level_filter[i];
+                    self.dirty = true;
+                }
+            }
+        });
+    }
+
+    /// Detail of the selected line: its full text, plus the JSON fields when the
+    /// line is structured.
+    fn detail_page(&mut self, ui: &mut egui::Ui) {
         let Some(line) = self.detail.line() else {
+            ui.add_space(8.0);
+            ui.label(egui::RichText::new(i18n::tr("detail.empty")).color(palette::GUTTER));
             return;
         };
         let bytes = self.detail_text.len();
         let chars = self.detail_text.chars().count();
         let mut close = false;
         let mut copy = false;
-        egui::Panel::bottom("detail")
-            .exact_size(DETAIL_HEIGHT)
+        ui.horizontal_wrapped(|ui| {
+            ui.label(
+                egui::RichText::new(i18n::tr_args(
+                    "detail.title",
+                    &[("line", &(line + 1).to_string())],
+                ))
+                .strong(),
+            );
+            if ui.small_button(i18n::tr("detail.copy")).clicked() {
+                copy = true;
+            }
+            if ui.small_button(i18n::tr("detail.close")).clicked() {
+                close = true;
+            }
+        });
+        ui.label(
+            egui::RichText::new(i18n::tr_args(
+                "detail.size",
+                &[("bytes", &bytes.to_string()), ("chars", &chars.to_string())],
+            ))
+            .color(palette::GUTTER)
+            .small(),
+        );
+        ui.separator();
+        if self.detail_json == detail::JsonView::Invalid {
+            ui.label(
+                egui::RichText::new(i18n::tr("detail.not_json"))
+                    .color(palette::GUTTER)
+                    .small(),
+            );
+            ui.add_space(4.0);
+        }
+        egui::ScrollArea::vertical()
+            .auto_shrink([false, false])
             .show(ui, |ui| {
-                ui.horizontal(|ui| {
-                    ui.label(
-                        egui::RichText::new(i18n::tr_args(
-                            "detail.title",
-                            &[("line", &(line + 1).to_string())],
-                        ))
-                        .strong(),
-                    );
-                    ui.label(
-                        egui::RichText::new(i18n::tr_args(
-                            "detail.size",
-                            &[("bytes", &bytes.to_string()), ("chars", &chars.to_string())],
-                        ))
-                        .color(palette::GUTTER)
-                        .small(),
-                    );
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if ui.button(i18n::tr("detail.close")).clicked() {
-                            close = true;
+                // The whole line: no 32 KiB cutoff here, it is laid out once.
+                ui.add(
+                    egui::Label::new(egui::RichText::new(self.detail_text.as_str()).monospace())
+                        .selectable(true)
+                        .wrap(),
+                );
+                match &self.detail_json {
+                    detail::JsonView::Object(fields) if !fields.is_empty() => {
+                        ui.add_space(6.0);
+                        ui.separator();
+                        for field in fields {
+                            json_field_row(ui, field);
                         }
-                        if ui.button(i18n::tr("detail.copy")).clicked() {
-                            copy = true;
-                        }
-                    });
-                });
-                ui.separator();
-                egui::ScrollArea::vertical()
-                    .auto_shrink([false, false])
-                    .show(ui, |ui| {
-                        ui.add(
-                            egui::Label::new(
-                                egui::RichText::new(self.detail_text.as_str()).monospace(),
-                            )
-                            .selectable(true)
-                            .wrap(),
-                        );
-                    });
+                    }
+                    detail::JsonView::Value(field) => {
+                        ui.add_space(6.0);
+                        ui.separator();
+                        json_field_row(ui, field);
+                    }
+                    _ => {}
+                }
             });
         if copy {
             ui.ctx().copy_text(self.detail_text.clone());
@@ -1694,8 +2056,7 @@ impl App {
             self.notice_err = false;
         }
         if close {
-            self.detail.close();
-            self.detail_text.clear();
+            self.clear_detail();
         }
     }
 
@@ -1731,11 +2092,14 @@ impl App {
         if reload {
             self.reload_rules();
         }
+        let sidebar = ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::CloseBracket));
+        if sidebar {
+            self.toggle_sidebar();
+        }
         let esc = ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
         if esc {
             if self.detail.is_open() {
-                self.detail.close();
-                self.detail_text.clear();
+                self.clear_detail();
             } else if !self.ui.search.is_empty() {
                 self.ui.search.clear();
                 self.ui.only_matching = false;
@@ -1746,12 +2110,44 @@ impl App {
     }
 }
 
+/// One `key / value` row of the detail tab. The value is selectable, and the
+/// button copies it *complete* even when the shown text had to be cut.
+fn json_field_row(ui: &mut egui::Ui, field: &detail::JsonField) {
+    ui.horizontal_wrapped(|ui| {
+        if !field.key.is_empty() {
+            ui.label(
+                egui::RichText::new(&field.key)
+                    .strong()
+                    .color(palette::level(Level::Info)),
+            );
+        }
+        ui.add(
+            egui::Label::new(egui::RichText::new(&field.display).monospace())
+                .selectable(true)
+                .wrap(),
+        );
+        if ui
+            .small_button(i18n::tr("detail.copy"))
+            .on_hover_text(i18n::tr("detail.copy_field_tip"))
+            .clicked()
+        {
+            ui.ctx().copy_text(field.full.clone());
+        }
+    });
+}
+
 impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         if self.first_frame_ms.is_none() {
             let ms = self.t0.elapsed().as_secs_f64() * 1000.0;
             self.first_frame_ms = Some(ms);
+            // Now the window width is known: a narrow window starts collapsed
+            // unless the user saved an explicit preference.
+            self.sidebar.open = sidebar::open_by_default(
+                ctx.viewport_rect().width(),
+                self.sidebar_saved_open,
+            );
             if self.bench_window {
                 println!("FIRST_FRAME_MS={ms:.1}");
                 use std::io::Write;
@@ -1763,6 +2159,7 @@ impl eframe::App for App {
         self.handle_input(&ctx);
         self.refresh_if_grown(&ctx);
         self.poll_index();
+        self.resolve_pending_select();
         self.follow_state.on_grow(self.total_lines);
         if self.follow_state.take_truncation() {
             self.notice = Some(i18n::tr("notice.truncated"));
@@ -1787,7 +2184,7 @@ impl eframe::App for App {
         self.top_bar(ui);
         self.filter_bar(ui);
         self.status_bar(ui);
-        self.detail_panel(ui);
+        self.sidebar_ui(ui);
         self.body(ui);
     }
 }

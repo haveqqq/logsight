@@ -25,11 +25,21 @@ ui.rules_error: "Regeln: {error}"
 ui.stale: "Datei gewachsen — Ergebnis veraltet"
 ui.follow_new: "{count} neue Zeilen ↓"
 ui.follow_new_tip: "zu den neuesten Zeilen springen und weiter folgen"
+ui.sidebar_tip: "rechte Seitenleiste: Karte und Zeilendetails (Strg+])"
+
+sidebar.map: "Karte"
+sidebar.detail: "Details"
+
+map.empty: "noch nichts indiziert"
+map.level_tip: "diese Stufe ein- oder ausblenden (wie oben in der Leiste)"
 
 detail.title: "Zeile {line}"
 detail.size: "{bytes} Bytes · {chars} Zeichen"
 detail.copy: "Kopieren"
 detail.close: "Schließen"
+detail.empty: "auf eine Zeile klicken, um Details zu sehen"
+detail.not_json: "kein gültiges JSON"
+detail.copy_field_tip: "dieses Feld kopieren"
 
 status.line: "Zeile {line} / {total}"
 status.shown: "({count} sichtbar)"

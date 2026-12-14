@@ -25,11 +25,21 @@ ui.rules_error: "규칙: {error}"
 ui.stale: "파일이 커짐 — 결과가 오래됨"
 ui.follow_new: "새 로그 {count}개 ↓"
 ui.follow_new_tip: "최신 줄로 이동해 계속 따라가기"
+ui.sidebar_tip: "오른쪽 사이드바: 맵과 줄 상세 (Ctrl+])"
+
+sidebar.map: "맵"
+sidebar.detail: "상세"
+
+map.empty: "아직 인덱싱되지 않았습니다"
+map.level_tip: "이 레벨을 표시하거나 숨기기 (상단 바와 동일)"
 
 detail.title: "{line}번째 줄"
 detail.size: "{bytes} 바이트 · {chars} 자"
 detail.copy: "복사"
 detail.close: "닫기"
+detail.empty: "줄을 클릭하면 상세를 볼 수 있습니다"
+detail.not_json: "유효한 JSON이 아닙니다"
+detail.copy_field_tip: "이 필드 복사"
 
 status.line: "행 {line} / {total}"
 status.shown: "({count}행 표시)"

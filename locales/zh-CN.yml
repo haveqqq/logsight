@@ -25,11 +25,21 @@ ui.rules_error: "规则：{error}"
 ui.stale: "文件已增长 — 结果已过期"
 ui.follow_new: "{count} 条新日志 ↓"
 ui.follow_new_tip: "跳到最新日志并继续跟随"
+ui.sidebar_tip: "右侧栏：地图与行详情（Ctrl+]）"
+
+sidebar.map: "地图"
+sidebar.detail: "详情"
+
+map.empty: "尚未建立索引"
+map.level_tip: "显示或隐藏此级别（与顶栏一致）"
 
 detail.title: "第 {line} 行"
 detail.size: "{bytes} 字节 · {chars} 字符"
 detail.copy: "复制"
 detail.close: "关闭"
+detail.empty: "点击一行查看详情"
+detail.not_json: "不是合法 JSON"
+detail.copy_field_tip: "复制此字段"
 
 status.line: "第 {line} / {total} 行"
 status.shown: "（显示 {count} 行）"

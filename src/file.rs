@@ -26,6 +26,52 @@ use crate::levels::{self, Counts, Level, COUNT};
 
 /// Line offsets are stored once per this many lines.
 pub const LINES_PER_BLOCK: usize = 64;
+
+/// ERROR/WARN/INFO counts of one index block.
+///
+/// One `u8` per level is enough — a block holds [`LINES_PER_BLOCK`] lines, so a
+/// counter never saturates — and costs 3 bytes per block: a 6.5 M-line file
+/// spends ~300 KB on the whole density map. The map therefore never re-reads
+/// the file, it aggregates what the index pass already classified.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct BlockLevels {
+    pub error: u8,
+    pub warn: u8,
+    pub info: u8,
+}
+
+impl BlockLevels {
+    /// Levels the map draws; DEBUG/TRACE/Unknown/OTHER are not counted.
+    fn slot(&mut self, l: Level) -> Option<&mut u8> {
+        match l {
+            Level::Error => Some(&mut self.error),
+            Level::Warn => Some(&mut self.warn),
+            Level::Info => Some(&mut self.info),
+            _ => None,
+        }
+    }
+
+    pub fn add(&mut self, l: Level) {
+        if let Some(slot) = self.slot(l) {
+            *slot = slot.saturating_add(1);
+        }
+    }
+
+    pub fn sub(&mut self, l: Level) {
+        if let Some(slot) = self.slot(l) {
+            *slot = slot.saturating_sub(1);
+        }
+    }
+
+    pub fn get(&self, l: Level) -> u8 {
+        match l {
+            Level::Error => self.error,
+            Level::Warn => self.warn,
+            Level::Info => self.info,
+            _ => 0,
+        }
+    }
+}
 /// How often the index pass publishes progress / re-checks cancellation.
 const PUBLISH_BYTES: usize = 1 << 20;
 
@@ -377,6 +423,14 @@ pub struct LineIndex {
     /// Offset of a trailing line without a terminator; rolled back when the
     /// file grows so the line is not counted twice.
     pub partial_start: Option<u64>,
+    /// Per-block density-map counters: `block_levels[b]` covers lines
+    /// `b * LINES_PER_BLOCK .. (b + 1) * LINES_PER_BLOCK`. Only complete blocks
+    /// live here, so an entry is never rewritten once pushed; the block that is
+    /// still filling is [`Self::block_tail`].
+    pub block_levels: Vec<BlockLevels>,
+    /// Counters of the block after `block_levels`, i.e. the one being filled.
+    /// Kept as a separate scalar so `block_levels` can grow by whole blocks.
+    pub block_tail: BlockLevels,
     /// Longest line seen so far, in bytes, terminator excluded. Published with
     /// the index so the UI can size the horizontal scroll range without
     /// measuring every line again.
@@ -397,6 +451,8 @@ impl Default for LineIndex {
             done: false,
             elapsed_ms: 0,
             counts: Counts::default(),
+            block_levels: Vec::new(),
+            block_tail: BlockLevels::default(),
             partial_start: None,
             max_line_len: 0,
         }
@@ -545,13 +601,28 @@ pub fn rollback_partial(data: &[u8], idx: &mut LineIndex, _enc: Encoding) {
         return;
     }
     let last = idx.total_lines - 1;
-    if last % LINES_PER_BLOCK == 0 && idx.starts.len() > 1 {
+    // The line was the first of its block: the block start (and with it the
+    // whole block entry) goes away.
+    let boundary = last % LINES_PER_BLOCK == 0 && idx.starts.len() > 1;
+    if boundary {
         idx.starts.pop();
     }
     let end = data.len().min(start + levels::SCAN_LIMIT);
     if start < data.len() {
         let lvl = levels::classify(&data[start..end]);
         idx.counts.sub(lvl);
+        // Same rollback for the density map. The line counted into the block
+        // that is still filling — unless it was the line that completed a
+        // block, which is already published: then the block is dropped and the
+        // re-scan rebuilds it, so `starts` and `block_levels` stay aligned.
+        if idx.total_lines % LINES_PER_BLOCK == 0 {
+            idx.block_levels.pop();
+            idx.block_tail = BlockLevels::default();
+        } else if boundary {
+            idx.block_tail = BlockLevels::default();
+        } else {
+            idx.block_tail.sub(lvl);
+        }
     }
     idx.total_lines = last;
     idx.scanned = start as u64;
@@ -571,14 +642,25 @@ pub fn index_range(
     let nl_w = enc.nl_width();
     let end = (end as usize).min(data.len());
     let mut pos = start as usize;
-    let (mut total, mut partial, mut max_len) = {
+    let (mut total, mut partial, mut max_len, mut tail, mut known) = {
         let g = idx.lock().unwrap();
-        (g.total_lines, g.partial_start, g.max_line_len)
+        (
+            g.total_lines,
+            g.partial_start,
+            g.max_line_len,
+            g.block_tail,
+            // Blocks whose counters are already published — the structural
+            // guard that decides whether the block that just ended still needs
+            // its entry pushed, with no flag that could drift out of sync.
+            g.block_levels.len(),
+        )
     };
     // Block start offsets discovered since the last publish. `total` is the
     // absolute line counter (already published + pending), which keeps the
     // 64-line block alignment correct across publishes.
     let mut pending_starts: Vec<u64> = Vec::new();
+    // Blocks completed since the last publish, in order.
+    let mut pending_blocks: Vec<BlockLevels> = Vec::new();
     let mut pending_counts = Counts::default();
     let mut reported = pos;
     let mut stopped = false;
@@ -591,6 +673,11 @@ pub fn index_range(
                 g.starts.extend_from_slice(&pending_starts);
                 pending_starts.clear();
             }
+            let done = total / LINES_PER_BLOCK;
+            g.block_levels.truncate(done);
+            g.block_levels.extend_from_slice(&pending_blocks);
+            pending_blocks.clear();
+            g.block_tail = tail;
             g.total_lines = total;
             for k in 0..COUNT {
                 g.counts.0[k] += pending_counts.0[k];
@@ -619,9 +706,19 @@ pub fn index_range(
         // starts[0] is pre-seeded with 0 by LineIndex::new()
         if total % LINES_PER_BLOCK == 0 && total > 0 {
             pending_starts.push(line_start as u64);
+            // This line opens a new block, so the previous one is complete.
+            // Push it only if it is not already accounted for (it is, when the
+            // previous pass ended exactly on that boundary).
+            if known < total / LINES_PER_BLOCK {
+                pending_blocks.push(tail);
+                tail = BlockLevels::default();
+                known += 1;
+            }
         }
         let probe_end = line_end.min(line_start + levels::SCAN_LIMIT);
-        pending_counts.add(levels::classify(&data[line_start..probe_end]));
+        let level = levels::classify(&data[line_start..probe_end]);
+        pending_counts.add(level);
+        tail.add(level);
         max_len = max_len.max(line_end - line_start);
         total += 1;
         // `line_end == end` can only happen when no terminator was found, i.e.
@@ -634,6 +731,13 @@ pub fn index_range(
         pos = next;
     }
 
+    // The scan stopped exactly on a block boundary, so no following line opened
+    // the next block and the one `tail` holds is complete: push it first, and
+    // `block_levels.len() == total / LINES_PER_BLOCK` holds again on return.
+    if total > 0 && total % LINES_PER_BLOCK == 0 && known < total / LINES_PER_BLOCK {
+        pending_blocks.push(tail);
+        tail = BlockLevels::default();
+    }
     publish!();
     !stopped
 }

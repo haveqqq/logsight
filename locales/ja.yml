@@ -25,11 +25,21 @@ ui.rules_error: "ルール: {error}"
 ui.stale: "ファイルが増加 — 結果は古い"
 ui.follow_new: "新しいログ {count} 件 ↓"
 ui.follow_new_tip: "最新の行へ移動して追従を続ける"
+ui.sidebar_tip: "右サイドバー：マップと行の詳細（Ctrl+]）"
+
+sidebar.map: "マップ"
+sidebar.detail: "詳細"
+
+map.empty: "まだ索引がありません"
+map.level_tip: "このレベルの表示を切り替え（上部のバーと同じ）"
 
 detail.title: "{line} 行目"
 detail.size: "{bytes} バイト · {chars} 文字"
 detail.copy: "コピー"
 detail.close: "閉じる"
+detail.empty: "行をクリックすると詳細を表示します"
+detail.not_json: "有効な JSON ではありません"
+detail.copy_field_tip: "このフィールドをコピー"
 
 status.line: "行 {line} / {total}"
 status.shown: "（{count} 行表示）"
