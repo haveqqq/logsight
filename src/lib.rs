@@ -3,6 +3,7 @@
 
 pub mod config;
 pub mod detail;
+pub mod diff;
 pub mod file;
 pub mod follow;
 pub mod fonts;

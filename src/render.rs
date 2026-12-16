@@ -36,6 +36,15 @@ pub mod palette {
     pub const DETAIL: Color32 = Color32::from_rgb(0x33, 0x4e, 0x63);
     pub const GUTTER_BG: Color32 = BG;
     pub const TRUNC: Color32 = Color32::from_rgb(0x8a, 0x7a, 0x4a);
+    /// Diff view: a removed line keeps the ERROR red family so it reads the
+    /// same as an error row does in the single-file view.
+    pub const DIFF_DEL_BG: Color32 = ERROR_ROW_BG;
+    pub const DIFF_DEL_BAR: Color32 = ERROR_BAR;
+    /// Diff view: an added line gets a green of the same value range.
+    pub const DIFF_ADD_BG: Color32 = Color32::from_rgb(0x1d, 0x38, 0x2a);
+    pub const DIFF_ADD_BAR: Color32 = Color32::from_rgb(0x5f, 0xd0, 0x8f);
+    /// Vertical divider between the two diff panes.
+    pub const DIVIDER: Color32 = Color32::from_rgb(0x33, 0x3b, 0x45);
 
     pub fn level(l: Level) -> Color32 {
         match l {

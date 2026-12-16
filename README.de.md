@@ -34,6 +34,7 @@ Es übernimmt nur die Hälfte „große Datei + Log-Färbung“ von Werkzeugen w
 - **horizontales Scrollen + rechte Seitenleiste** — Zeilen werden nie umbrochen, die Zeilennummern bleiben stehen; Shift+Mausrad, `←/→` und `Home/End` scrollen seitwärts, lange Zeilen werden erst bei 32 KiB gekürzt; ein Klick auf eine Zeile zeigt den **Volltext** in der rechten Seitenleiste (markierbar, kopierbar, `Esc` schließt)
 - **Dichtekarte** in dieser Seitenleiste — der ganzen Datei als ein senkrechter Streifen, eingefärbt danach, wo sich ERROR/WARN/INFO häufen; Klick oder Ziehen springt dorthin, der sichtbare Bereich ist umrahmt, und die Stufenzahlen darunter filtern genau wie die Kopfzeile (`Ctrl+]` schaltet die Seitenleiste, an der Kante ziehen ändert die Breite)
 - **Suchnavigation und Zeilensprung** — bei Suchtreffern springen `F3` / `Shift+F3` mit Umlauf durch die Trefferzeilen (Statusleiste zeigt Treffer k / N, Ansicht scrollt zur Zeile und Trefferspalte); `Ctrl+G` oder Klick auf die Zeilennummer in der Statusleiste öffnet ein Sprungfeld (`Enter` springt, `Esc` bricht ab)
+- **Zeilenweiser Log-Vergleich (Diff)** — `logsight a.log b.log` vergleicht zwei Dateien Zeile für Zeile: Zeilen-Hashes, gemeinsamer Präfix/Suffix getrimmt, Myers nur auf der abweichenden Mitte; zwei virtualisierte Panes mit eigenen Zeilennummern, links Entfernungen rot, rechts Ergänzungen grün, Änderungen paarweise; `+N / -M / =K` in der Leiste, `F7` / `Shift+F7` springen zwischen Unterschieden, die Statusleiste zeigt `Unterschied k / K`
 
 ## Screenshots
 
@@ -63,6 +64,8 @@ Benötigt Rust 1.95+ (Edition 2021). Windows ist das Hauptziel; außer der RSS-A
 
 ```sh
 logsight big.log                       # Betrachter öffnen
+logsight a.log b.log                   # Vergleichsansicht nebeneinander
+logsight a.log --bench-diff b.log      # Headless-Diff-Benchmark (Hash- + Diff-Zeiten, Speicher)
 logsight --toml rules.toml big.log     # zusätzliche Hervorhebungsregeln
 logsight --lang de big.log             # UI-Sprache erzwingen (auto | en | zh-CN | en-XA)
 logsight --follow app.log              # im Tail-Modus starten
@@ -72,6 +75,15 @@ logsight --bench-scroll big.log        # 10.000 Zeilen scrollen, Frame-Zeiten au
 ```
 
 Dateien lassen sich auch ins Fenster ziehen oder über **Öffnen** laden.
+
+Zwei Positionsargumente öffnen die **Vergleichsansicht** (`logsight a.log b.log`). Der Vergleich
+läuft in einem Worker-Thread (die Leiste zeigt `Dateien werden verglichen…`, danach `+N / -M / =K`)
+und das Fenster wechselt zu den beiden Panes. Die bestehenden Optionen behalten ihre
+Einzeldatei-Bedeutung: `--bench`, `--bench-window` und `--bench-scroll` ignorieren einen zweiten
+Pfad, `--follow` mit zwei Dateien zeigt nur einen Hinweis (Tail-Folgen gilt nicht für zwei statische
+Schnappschüsse), und `--goto` / `--sidebar` sind Einzeldatei-Optionen. In der Vergleichsansicht
+führt **Einzelansicht** (oder `Ctrl+O`, oder eine hineingezogene Datei) zurück zur Einzeldatei-Ansicht
+der ersten Datei.
 
 `logsight.toml` wird neben der EXE und dann im aktuellen Verzeichnis gesucht (`--toml` überschreibt).
 
@@ -99,9 +111,11 @@ Nicht übersetzte Strings finden: mit `--lang en-XA` starten; alle übersetzten 
 | Seitenleiste · Detail | Klick auf eine Zeile zeigt den Volltext (umgebrochen, markierbar, kopierbar) sowie `Kopieren` / `Schließen`; eine gültige JSON-Zeile listet zusätzlich ihre Felder (`key / value`, verschachtelte Werte als kompaktes JSON, jedes Feld vollständig kopierbar); `Esc` schließt, erneuter Klick auf dieselbe Zeile schaltet um |
 | Zeilensprung-Feld | `Ctrl+G` oder Klick auf die Zeilennummer in der Statusleiste; Zeile in 1..=Gesamtzahl eingeben, `Enter` springt hin und wählt sie aus, `Esc` bricht ab; Werte über dem Dateiende werden auf die letzte Zeile geklemmt, 0, negative und nicht-numerische Eingaben lassen das Feld mit einem Hinweis offen |
 | Statusleiste | aktuelle Zeile (Klick springt zu einer Zeile) / sichtbare Zeilen · Kodierung (automatisch/manuell) · Indexfortschritt oder -dauer · Trefferzahl + aktueller Treffer k / N + Suchdauer · Working Set / privater Speicher |
+| Vergleichsansicht | `logsight a.log b.log` (nur nebeneinander). Kopfzeile: **Einzelansicht**, beide Dateinamen + Größen, `+hinzugefügt` (rechte Datei) / `-entfernt` (linke Datei) / `=identisch`, `◀` / `▶`-Knöpfe für Unterschiede, Sprachauswahl. Hauptbereich: zwei halbe Panes, jede mit eigener Zeilennummernspalte — entfernte Zeilen links rot getönt, hinzugefügte rechts grün getönt, Ersetzungen Zeile für Zeile gepaart (Zeilen über die kürzere Seite hinaus sind reine Einfügungen/Löschungen), gleiche Zeilen bündig; nur sichtbare Zeilen werden dekodiert und gesetzt; Text wird am Pane-Rand abgeschnitten (kein horizontales Scrollen), kein Detail-Panel. Statusleiste: `Unterschied k / K`, Vergleichsdauer, F7-Hinweis |
 
 Tastenkürzel: `Ctrl+O` öffnen · `Ctrl+F` Suche · `F3` nächster Treffer · `Shift+F3` vorheriger Treffer · `Ctrl+G` zu Zeile springen · `Ctrl+R` Regeln neu laden · `Ctrl+]` rechte Seitenleiste · `Esc` Detail schließen / Suche leeren.
 `↑/↓` und `PageUp/PageDown` scrollen vertikal, `←/→`, `Home/End` und `Shift+Mausrad` horizontal (die Zeilennummern bleiben stehen).
+In der Vergleichsansicht: `F7` nächster Unterschied · `Shift+F7` vorheriger Unterschied · `Ctrl+O` öffnen (verlässt den Vergleich) · `Ctrl+R` Regeln neu laden. Unterschiede laufen um; `Unterschied k / K` zählt ab 1, `Unterschied 0 / K` heißt: die Ansicht steht noch über dem ersten Unterschied.
 
 Gibt es Suchtreffer, springen `F3` / `Shift+F3` mit Umlauf vorwärts / rückwärts durch die Trefferzeilen, wählen die Zeile aus, scrollen sie in den sichtbaren Bereich und seitlich zur Trefferspalte (Statusleiste: `Treffer k / N`). Ändern der Suchbedingung oder Kürzen/Rotation der Datei setzt die Trefferposition zurück; `F3` ohne Suchbegriff, ohne Treffer oder während des Scannens zeigt nur einen Hinweis. `Ctrl+G` (oder Klick auf die Zeilennummer in der Statusleiste) öffnet das Sprungfeld: Zeilennummern zählen ab 1, `Enter` springt hin und wählt die Zeile aus; Werte über dem Dateiende werden auf die letzte Zeile geklemmt, 0, negative und nicht-numerische Eingaben lassen das Feld mit einem Hinweis offen; `Esc` schließt nur das Feld.
 
@@ -166,6 +180,44 @@ Ein abbrechbarer Thread pro Anfrage:
 
 Tail-Folgen nutzt `notify`; bei Änderung wird neu gemappt und ab dem letzten Offset weiterindiziert. Suchen werden bei Anhängen **nicht** automatisch wiederholt (Status: „Datei gewachsen — Ergebnis veraltet“).
 
+### Diff (`src/diff.rs`, `src/main.rs`)
+
+`logsight a.log b.log` vergleicht zwei Dateien Zeile für Zeile, nie Byte für Byte:
+
+- **Scan** — jede Datei wird einmal mit `find_nl` (Newline-Breite der Kodierung) durchlaufen, CR
+  eines CRLF-Paars entfernt und jede Zeile auf einen 64-Bit-Hash abgebildet (`hash_line`:
+  FNV-Stil über 8-Byte-Blöcke mit der Länge im Seed). Der Hash entsteht über den *dekodierten*
+  Zeilentext, daher ist derselbe Text in zwei Kodierungen gleich und CRLF gegen LF kein
+  Unterschied. Je Seite bleibt ein `u64`-Startoffset pro Zeile (8 Bytes/Zeile) fürs Dekodieren bei
+  Bedarf; der Hash-Vektor wird freigegeben, sobald der Diff existiert.
+- **Trimmen** — gemeinsamer Präfix und Suffix werden auf den Hash-Arrays verglichen (O(N), der
+  Normalfall bei echten Logs) und je ein `Equal`-Hunk. Reines Anhängen und Kürzen endet hier.
+- **Myers** — die abweichende Mitte durchläuft Myers' O(ND)-Suche nach dem kürzesten
+  Editierskript auf den Hash-Slices; der Trace wird als Fenster je `d` gespeichert:
+  `(D+1)² × 4` Bytes statt `2·D²`. Grenzen: `MAX_D = 2000` Edits (≈ 16 MB Trace, ≈ 4 M
+  Diagonalschritte) und `MAX_STEPS = 200 000 000` Vergleiche. Wird eine davon (oder 10⁹ Zeilen)
+  überschritten, schlägt nichts fehl: die Mitte wird ein `Replace`-Block, der Diff gilt als
+  `degraded` und die Statusleiste sagt es („zu viele Unterschiede — die abweichende Mitte wird als
+  ein Block angezeigt“). Präfix und Suffix bleiben in jedem Fall exakt.
+- **Hunks** — das Skript wird zu `Equal { a, b, len }`, `Delete { a, len }`, `Insert { b, len }`,
+  `Replace { a, b, del, ins }` zusammengefasst; eine Folge von Löschungen und Einfügungen zwischen
+  zwei Equal-Läufen wird ein `Replace`, egal in welcher Reihenfolge Myers sie lieferte. `Stats`
+  (`+hinzugefügt / -entfernt / =identisch`) wird aus den Hunks abgeleitet.
+- **Zeilen** — `side_by_side_rows` bildet Hunks auf sichtbare Zeilen ab: Equal/Delete/Insert
+  brauchen `len` Zeilen, Replace `max(del, ins)` Zeilen, die `a + i` mit `b + i` paaren und die
+  kürzere Seite leer lassen (Zeilen jenseits der kürzeren Seite meldet `row_at` als reine
+  Insert-/Delete-Zeilen). `change_rows` listet die Startzeile jedes Unterschieds — das Ziel von F7
+  und das K in `Unterschied k / K`; `current_change` ordnet die oberste sichtbare Zeile wieder zu.
+- **Ansicht** — der Hauptbereich ist ein `ScrollArea::vertical().show_rows(...)`: nur sichtbare
+  Zeilen existieren. Jede Seite hat ihren eigenen `RowCache` mit Zeilennummern als Schlüssel, also
+  ist Zurückscrollen ein Cache-Treffer, und Zeilentext wird bei Bedarf aus dem mmap dekodiert
+  (dieselbe 32-KiB-Zeilengrenze wie in der Einzelansicht). Nirgends wird ein `String` pro Zeile
+  gespeichert; dauerhaft kosten nur die beiden Offset-Tabellen Speicher (8 Bytes pro Zeile je Datei
+  — 104 MB für zwei 1-GB-/6,5-M-Zeilen-Dateien).
+- der Vergleich läuft direkt nach dem mmappen beider Dateien in einem Worker-Thread (`diff_files`),
+  sodass das erste Bild `Dateien werden verglichen…` zeigt statt zu blockieren; `poll_diff` holt
+  das Ergebnis ab. Verlassen des Vergleichs gibt beide Mappings und das Doc frei.
+
 ### Internationalisierung (`src/i18n.rs`, `locales/`)
 
 `rust-i18n` bettet `locales/*.yml` zur Compile-Zeit ein (`i18n!("locales")`, `fallback = "en"`). Beim Start wird ein `locales/`-Ordner neben der EXE darüber geladen.
@@ -226,11 +278,34 @@ python scripts/gen_log.py --size 1GB --out D:/tmp/logsight-bench.log
 rm D:/tmp/logsight-bench.log
 ```
 
+### Diff
+
+`logsight a.log --bench-diff b.log` auf demselben Rechner (Release-Build, 2026-12-16), Dateien aus
+`scripts/gen_log.py` und eine Kopie mit einigen geänderten Zeilen. Bereiche sind Min–Max aus drei Läufen:
+
+| Fall | Zeilen (a / b) | Scan (Hash) a / b | Myers | Gesamt | Privater Commit max. |
+|------|----------------|-------------------|-------|--------|----------------------|
+| 100 MB vs. 100 MB, an 7 Stellen 5 eingefügt + 10 ersetzt + 3 gelöscht + 2 angehängt | 636 629 / 636 633 | 72,7–74,3 ms / 72,4–73,3 ms | 0,7–0,8 ms | 161,1–163,1 ms | 46,1–46,6 MB |
+| 1 GB vs. 1 GB, an 4 Stellen 1 ersetzt + 3 eingefügt + 2 gelöscht + 1 angehängt | 6 520 152 / 6 520 154 | 739,0–753,8 ms / 740,3–743,4 ms | 6,2–6,9 ms | 1 510,7–1 603,7 ms | 302,7–303,2 MB |
+| 100 MB vs. 100 MB, völlig verschiedener Inhalt (`--seed 43`) | 636 629 / 636 824 | 72,8–73,7 ms / 72,1–72,9 ms | 9,0–9,6 ms (degradiert: ein Replace-Block) | 174,4–175,6 ms | 57,1 MB |
+
+Der Scan dominiert: 8 Bytes Startoffset plus 8 Bytes Hash pro Zeile, alles andere sind
+Integer-Hash-Vergleiche. Das 1-GB-Paar erreicht ~303 MB privaten Commit (zwei 6,5-M-Zeilen-Hash-
+Vektoren plus Offset-Tabellen während des Scans; die Hashes werden vor dem Öffnen des Fensters
+freigegeben) und ist in 1,6 s fertig — 1-GB-Dateien lassen sich vergleichen, solange dieser Speicher
+akzeptabel ist. `--bench-diff` setzt außerdem die ersten 60 Zeilen nebeneinander über den echten
+Zeichenpfad in einem headless egui-Kontext: 7,5–7,8 ms für das 100-MB-Paar. Die Rohausgaben der
+Diff-Läufe stehen am Ende von [`docs/bench.txt`](docs/bench.txt).
+
 ## Tests
 
 `cargo test` prüft Index (CRLF, letzte Zeile, leere Datei, sehr lange Zeile, 64-Zeilen-Grenzen), Kodierungen (UTF-8/UTF-16/GBK/Big5/Shift_JIS/Windows-1252, ungültige Bytes, an Zeilengrenze geteilte Zeichen), i18n (Schlüssel-/Platzhaltergleichheit, Pseudo-Sprache, Fallback), Suche (Literal/Regex/Groß-Klein/Abbruch/Fortschritt), Level-Klassifikation, horizontales Scrollen (Inhaltsbreite, Shift+Mausrad nur horizontal,
 normales Mausrad nur vertikal), Zeilendetail (öffnen/schließen/umschalten, Volltext einer sehr langen Zeile,
-ungültige Bytes → `U+FFFD`), längste Zeile sowie Breitenschätzung und Offset-Clamp und Schrift-Glyphen.
+ungültige Bytes → `U+FFFD`), längste Zeile sowie Breitenschätzung und Offset-Clamp, Log-Diff
+(`tests/diff.rs`: gleiche Dateien, reine Einfügung/Löschung, Ersetzung, leere Dateien,
+Präfix-/Suffix-Trimmen, Hash-Empfindlichkeit, Myers-Grenze und Degradierung, Zeilenabbildung,
+`scan_lines`/`line_bytes`, 100 000- und 80 000-Zeilen-Eingaben, 300 deterministische Zufalls-Edits)
+und Schrift-Glyphen.
 
 ## Sprache hinzufügen
 
@@ -241,6 +316,19 @@ ungültige Bytes → `U+FFFD`), längste Zeile sowie Breitenschätzung und Offse
 
 ## Bekannte Einschränkungen
 
+- **Die Vergleichsansicht gibt es nur nebeneinander** (kein Unified-Modus), sie scrollt nicht
+  horizontal (lange Zeilen werden am Pane-Rand abgeschnitten) und hat weder Suche noch
+  Level-Filter noch Detail-Panel. Verglichen wird ein Schnappschuss: Tail-Folgen, `--goto` und
+  `--sidebar` gelten nicht; zurück zur Einzeldatei-Ansicht führen nur **Einzelansicht** (öffnet die
+  erste Datei), `Ctrl+O` oder eine hineingezogene Datei. Unterschiede erscheinen nur als
+  `Delete`/`Insert`/`Replace` — kein Hervorheben innerhalb der Zeile (Zeichenebene).
+- **Diff-Grenzen.** Zeilen werden über einen 64-Bit-Hash verglichen; eine Kollision würde zwei
+  verschiedene Zeilen als gleich zeigen (Wahrscheinlichkeit ≈ n²/2⁶⁵). Übersteigt die Editierdistanz
+  2 000 oder die Suche 2·10⁸ Vergleiche, wird die abweichende Mitte ein `Replace`-Block und die
+  Statusleiste meldet die Degradierung. Der Speicher wächst linear mit den Zeilen: 8 Bytes pro Zeile
+  je Datei für die Offset-Tabellen plus 8 Bytes pro Zeile für die Hashes während des Vergleichs
+  (zwei 1-GB-/6,5-M-Zeilen-Logs: ~303 MB privater Commit Spitze; über 10⁹ Zeilen degradiert der
+  Diff sofort) — eine 1-GB-Datei ist machbar, die echte Grenze ist freier RAM.
 - **Die horizontale Scroll-Breite ist geschätzt.** Beim Indizieren wird die Byte-Länge der längsten Zeile gespeichert (`max_line_len`)
   und in der Monospace-Schrift als ein Zeichen pro Byte geschätzt. CJK wird dadurch überschätzt, was nur etwas Leerraum rechts kostet
   und nie das Zeilenende verdeckt. Mehr als 32 KiB einer Zeile werden nicht gesetzt (Hinweis `+N bytes`); das Detail-Panel ist davon
