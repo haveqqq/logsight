@@ -14,6 +14,7 @@ use clap::Parser;
 use eframe::egui;
 
 use logsight::detail::{self, DetailState};
+use logsight::diff::{self, DiffDoc, RowKind};
 use logsight::file::{self, Encoding, Indexer, LineIndex, Refresh, Source};
 use logsight::follow::FollowState;
 use logsight::highlight::RuleSet;
@@ -31,8 +32,17 @@ use logsight::{config, fonts, i18n};
     about = "Fast read-only viewer for very large log files"
 )]
 struct Cli {
-    /// Log file to open
+    /// Log file to open; a second path opens the side-by-side diff view
+    #[arg(value_name = "FILE_A")]
     file: Option<PathBuf>,
+
+    /// Second log file: compare it with the first one (`logsight a.log b.log`)
+    #[arg(value_name = "FILE_B")]
+    file2: Option<PathBuf>,
+
+    /// Headless diff benchmark: compares the positional file with this one
+    #[arg(long, value_name = "FILE")]
+    bench_diff: Option<PathBuf>,
 
     /// Headless benchmark: prints lines, index time, search times and peak RSS
     #[arg(long, value_name = "FILE")]
@@ -94,10 +104,30 @@ fn main() {
         return;
     }
 
+    if let Some(b) = &cli.bench_diff {
+        let Some(a) = &cli.file else {
+            eprintln!("logsight: --bench-diff needs two files: logsight a.log --bench-diff b.log");
+            std::process::exit(2);
+        };
+        match run_bench_diff(a, b) {
+            Ok(()) => {}
+            Err(e) => {
+                eprintln!("logsight: diff bench failed: {e}");
+                std::process::exit(1);
+            }
+        }
+        return;
+    }
+
     let rules = RuleSet::load(config_path.as_deref());
 
     let target = cli.bench_window.clone().or(cli.file.clone());
     let bench_window = cli.bench_window.is_some();
+    // Two positional files open the diff view; the bench flags stay single-file.
+    let diff_pair = match (&cli.file, &cli.file2) {
+        (Some(a), Some(b)) if !bench_window && !cli.bench_scroll => Some((a.clone(), b.clone())),
+        _ => None,
+    };
 
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
@@ -123,7 +153,9 @@ fn main() {
                 settings_path.clone(),
             );
             app.install_dark_theme(&cc.egui_ctx);
-            if let Some(path) = target.clone() {
+            if let Some((a, b)) = diff_pair {
+                app.open_diff(a, b);
+            } else if let Some(path) = target.clone() {
                 app.open(path);
             }
             if cli.follow {
@@ -249,6 +281,141 @@ fn run_bench(path: &PathBuf) -> Result<(), String> {
     println!("  working set     {} after index, {} peak (includes mmap'd file pages)", ws(ws_after_index), ws(peak));
     println!("  private commit  {} peak (the app's own allocations)", ws(private_peak));
     Ok(())
+}
+
+/// Headless diff benchmark: hash both files, diff the hashes, print the timings
+/// and the summary a README number has to be reproducible from.
+fn run_bench_diff(a: &PathBuf, b: &PathBuf) -> Result<(), String> {
+    let t_all = Instant::now();
+    let sa = Source::open(a).map_err(|e| format!("{}: {e}", a.display()))?;
+    let sb = Source::open(b).map_err(|e| format!("{}: {e}", b.display()))?;
+
+    let t = Instant::now();
+    let (a_starts, a_hashes) = diff::scan_lines(&sa.data, sa.enc);
+    let scan_a = t.elapsed().as_secs_f64() * 1000.0;
+    let t = Instant::now();
+    let (b_starts, b_hashes) = diff::scan_lines(&sb.data, sb.enc);
+    let scan_b = t.elapsed().as_secs_f64() * 1000.0;
+
+    let t = Instant::now();
+    let d = diff::diff_hashes(&a_hashes, &b_hashes);
+    let diff_ms = t.elapsed().as_secs_f64() * 1000.0;
+    drop(a_hashes);
+    drop(b_hashes);
+    let doc = DiffDoc {
+        a_starts,
+        b_starts,
+        a_enc: sa.enc,
+        b_enc: sb.enc,
+        diff: d,
+    };
+    let (segs, rows) = diff::side_by_side_rows(&doc.diff.hunks);
+
+    // first screen of the diff view through the real draw path (headless egui)
+    let rules = RuleSet::load(config::find_existing().as_deref());
+    let t = Instant::now();
+    let (first_rows, first_start) = bench_diff_screen(&sa, &sb, &doc, &segs, &rules, 60);
+    let first_ms = t.elapsed().as_secs_f64() * 1000.0;
+    let total = t_all.elapsed().as_secs_f64() * 1000.0;
+    let peak = rss::private_peak_mb();
+
+    println!("LogSight diff bench");
+    println!(
+        "  a               {}  ({} lines, {}, {})",
+        a.display(),
+        doc.a_starts.len(),
+        fmt_mb(sa.len),
+        sa.enc.name()
+    );
+    println!(
+        "  b               {}  ({} lines, {}, {})",
+        b.display(),
+        doc.b_starts.len(),
+        fmt_mb(sb.len),
+        sb.enc.name()
+    );
+    println!("  scan a          {scan_a:.1} ms  (hash every line)");
+    println!("  scan b          {scan_b:.1} ms  (hash every line)");
+    println!(
+        "  diff            {diff_ms:.1} ms  ({} hunks, {} segments, {} side-by-side rows, degraded: {})",
+        doc.diff.hunks.len(),
+        segs.len(),
+        rows,
+        doc.diff.degraded
+    );
+    println!(
+        "  first screen    {first_ms:.1} ms  ({first_rows} side-by-side rows from row {first_start} laid out, headless)"
+    );
+    println!("  total           {total:.1} ms");
+    println!(
+        "  stats           +{} / -{} / ={}",
+        doc.diff.stats.added, doc.diff.stats.removed, doc.diff.stats.equal
+    );
+    println!(
+        "  private commit  {} peak",
+        peak.map(|m| format!("{m:.1} MB"))
+            .unwrap_or_else(|| "n/a".into())
+    );
+    Ok(())
+}
+
+/// First screen of the diff view, laid out through the real `draw_diff_row`
+/// path in a headless egui context (no GPU/window), starting just above the
+/// first difference so changed rows — backgrounds, paired lines — are covered
+/// too. Returns (rows laid out, first row).
+fn bench_diff_screen(
+    sa: &Source,
+    sb: &Source,
+    doc: &DiffDoc,
+    segs: &[diff::RowSeg],
+    rules: &RuleSet,
+    rows: usize,
+) -> (usize, usize) {
+    let ctx = egui::Context::default();
+    let font = egui::FontId::monospace(fonts::LOG_FONT_SIZE);
+    let char_w = ctx.fonts_mut(|f| f.glyph_width(&font, '0')).max(1.0);
+    let mut cache_a = RowCache::default();
+    let mut cache_b = RowCache::default();
+    let total: usize = segs.last().map(|s| s.row_start + s.rows).unwrap_or(0);
+    let changes = diff::change_rows(&doc.diff.hunks, segs);
+    let start = changes
+        .first()
+        .map(|r| r.saturating_sub(2))
+        .unwrap_or(0)
+        .min(total.saturating_sub(rows));
+    let num_a = digits(doc.a_starts.len());
+    let num_b = digits(doc.b_starts.len());
+    let mut laid = 0usize;
+    let _ = ctx.run_ui(egui::RawInput::default(), |ui| {
+        egui::CentralPanel::default().show(ui, |ui| {
+            ui.spacing_mut().item_spacing.y = 0.0;
+            for row in start..(start + rows).min(total) {
+                let (rect, _) = ui.allocate_exact_size(
+                    egui::vec2(ui.available_width(), 18.0),
+                    egui::Sense::hover(),
+                );
+                if let Some(info) = diff::row_at(&doc.diff.hunks, segs, row) {
+                    draw_diff_row(
+                        ui,
+                        rect,
+                        &info,
+                        doc,
+                        &sa.data,
+                        &sb.data,
+                        rules,
+                        &font,
+                        char_w,
+                        num_a,
+                        num_b,
+                        &mut cache_a,
+                        &mut cache_b,
+                    );
+                    laid += 1;
+                }
+            }
+        });
+    });
+    (laid, start)
 }
 
 fn bench_first_screen(src: &Source, rules: &RuleSet, idx: &LineIndex, rows: usize) -> usize {
@@ -444,6 +611,68 @@ struct ScrollBench {
     t0: Instant,
 }
 
+/// The side-by-side diff view: both files, the (background) comparison and the
+/// scroll/navigation state of the visible rows.
+struct DiffState {
+    a: Source,
+    b: Source,
+    a_name: String,
+    b_name: String,
+    /// Written once by the diff thread; taken by [`App::poll_diff`].
+    slot: Arc<Mutex<Option<(DiffDoc, u64)>>>,
+    doc: Option<DiffDoc>,
+    /// Visual-row ranges, one per hunk (`diff::side_by_side_rows`).
+    segs: Vec<diff::RowSeg>,
+    /// Start row of every difference; F7 / Shift+F7 step through these.
+    change_rows: Vec<usize>,
+    total_rows: usize,
+    /// Index into `change_rows` of the difference being looked at.
+    pos: Option<usize>,
+    /// One-shot: scroll this visual row to the top of the viewport.
+    scroll_jump: Option<usize>,
+    /// Vertical offset seen on the previous frame, to tell a user scroll from
+    /// the frame that applied our own jump.
+    last_offset_y: f32,
+    /// A jump was applied this frame: keep `pos` as the jump set it.
+    jumped: bool,
+    num_width_a: usize,
+    num_width_b: usize,
+    ms: Option<u64>,
+    /// One galley cache per side: a line number means different text in each
+    /// file, so the two must not share keys.
+    cache_a: RowCache,
+    cache_b: RowCache,
+}
+
+/// Snapshot of what the diff bars show. Owned so the bar closures can call
+/// `&mut self` helpers (language switch, step) without holding a borrow.
+struct DiffBar {
+    a_name: String,
+    b_name: String,
+    a_tip: String,
+    b_tip: String,
+    a_size: String,
+    b_size: String,
+    stats: Option<diff::Stats>,
+    degraded: bool,
+    ms: Option<u64>,
+    changes: usize,
+    pos: Option<usize>,
+}
+
+/// Display name of a file: its file name, or the full path when there is none.
+fn file_label(path: &std::path::Path) -> String {
+    path.file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .unwrap_or_else(|| path.display().to_string())
+}
+
+/// Width in digits of a 1-based line count (at least 3, so the gutter does not
+/// jump around for tiny files).
+fn digits(n: usize) -> usize {
+    n.max(1).to_string().len().max(3)
+}
+
 /// A writer can fire notify events every millisecond. Re-map the file and
 /// extend the index at most this often, folding everything that piled up into
 /// one pass instead of re-mapping and re-laying out once per event.
@@ -468,6 +697,8 @@ struct App {
     first_frame_ms: Option<f64>,
 
     src: Option<Source>,
+    /// Diff view, when two files were given (`logsight a.log b.log`).
+    diff: Option<DiffState>,
     index: Arc<Mutex<LineIndex>>,
     indexer: Option<Indexer>,
     index_done: bool,
@@ -594,6 +825,7 @@ impl App {
             scroll_offset: None,
             first_frame_ms: None,
             src: None,
+            diff: None,
             index: Arc::new(Mutex::new(LineIndex::new())),
             indexer: None,
             index_done: false,
@@ -714,7 +946,9 @@ impl App {
 
     // ------------------------------------------------------------ file open
 
-    fn open(&mut self, path: PathBuf) {
+    /// Drop the single-file view state (indexer, search, selection, scroll).
+    /// The caller decides what replaces it: [`App::open`] or [`App::open_diff`].
+    fn reset_single(&mut self) {
         // Dropping the indexer joins its thread before the mapping goes away.
         self.indexer = None;
         self.scan = None;
@@ -742,6 +976,12 @@ impl App {
         self.scroll_jump = None;
         self.view_top_line = 0;
         self.view_rows = 0;
+    }
+
+    fn open(&mut self, path: PathBuf) {
+        self.diff = None;
+        self.reset_single();
+        self.src = None;
 
         match Source::open(&path) {
             Ok(src) => {
@@ -782,6 +1022,148 @@ impl App {
         }
     }
 
+    /// Open the side-by-side diff view for two files: mmap both, run the
+    /// comparison on a worker thread, and show "comparing…" until it lands.
+    /// Replaces the single-file view (its indexer is dropped first).
+    fn open_diff(&mut self, a_path: PathBuf, b_path: PathBuf) {
+        self.diff = None;
+        self.reset_single();
+        self.src = None;
+        self.follow = false;
+        self.watcher = None;
+        let open_failed = |path: &std::path::Path, e: &std::io::Error| {
+            i18n::tr_args(
+                "notice.open_failed",
+                &[
+                    ("path", &path.display().to_string()),
+                    ("error", &e.to_string()),
+                ],
+            )
+        };
+        let a = match Source::open(&a_path) {
+            Ok(s) => s,
+            Err(e) => {
+                self.notice = Some(open_failed(&a_path, &e));
+                self.notice_err = true;
+                return;
+            }
+        };
+        let b = match Source::open(&b_path) {
+            Ok(s) => s,
+            Err(e) => {
+                // The first file is fine: show it alone and say what failed.
+                let failed = open_failed(&b_path, &e);
+                self.open(a_path);
+                self.notice = Some(failed);
+                self.notice_err = true;
+                return;
+            }
+        };
+        let a_name = file_label(&a.path);
+        let b_name = file_label(&b.path);
+        let slot: Arc<Mutex<Option<(DiffDoc, u64)>>> = Arc::new(Mutex::new(None));
+        let out = slot.clone();
+        let (a_data, a_enc, b_data, b_enc) = (a.data.clone(), a.enc, b.data.clone(), b.enc);
+        thread::spawn(move || {
+            let t = Instant::now();
+            let doc = diff::diff_files(&a_data, a_enc, &b_data, b_enc);
+            let ms = t.elapsed().as_millis() as u64;
+            if let Ok(mut g) = out.lock() {
+                *g = Some((doc, ms));
+            }
+        });
+        self.diff = Some(DiffState {
+            a,
+            b,
+            a_name,
+            b_name,
+            slot,
+            doc: None,
+            segs: Vec::new(),
+            change_rows: Vec::new(),
+            total_rows: 0,
+            pos: None,
+            scroll_jump: None,
+            last_offset_y: 0.0,
+            jumped: false,
+            num_width_a: 3,
+            num_width_b: 3,
+            ms: None,
+            cache_a: RowCache::default(),
+            cache_b: RowCache::default(),
+        });
+        self.notice = None;
+        self.notice_err = false;
+        self.ctx.request_repaint();
+    }
+
+    /// Take the comparison once the worker thread has produced it.
+    fn poll_diff(&mut self, ctx: &egui::Context) {
+        let Some(d) = self.diff.as_mut() else {
+            return;
+        };
+        if d.doc.is_some() {
+            return;
+        }
+        let got = d.slot.lock().ok().and_then(|mut g| g.take());
+        let Some((doc, ms)) = got else {
+            ctx.request_repaint_after(Duration::from_millis(30));
+            return;
+        };
+        d.num_width_a = digits(doc.a_starts.len());
+        d.num_width_b = digits(doc.b_starts.len());
+        let (segs, total) = diff::side_by_side_rows(&doc.diff.hunks);
+        d.change_rows = diff::change_rows(&doc.diff.hunks, &segs);
+        d.segs = segs;
+        d.total_rows = total;
+        d.ms = Some(ms);
+        d.doc = Some(doc);
+        ctx.request_repaint();
+    }
+
+    /// F7 / Shift+F7 (and the bar buttons): jump to the next / previous
+    /// difference, wrapping around, and scroll it near the top of the view.
+    fn step_diff(&mut self, forward: bool) {
+        if self.diff.as_ref().is_none_or(|d| d.doc.is_none()) {
+            return;
+        }
+        let mut moved = false;
+        if let Some(d) = self.diff.as_mut() {
+            let next = if forward {
+                nav::next_match(d.pos, d.change_rows.len())
+            } else {
+                nav::prev_match(d.pos, d.change_rows.len())
+            };
+            if let Some(i) = next {
+                d.pos = Some(i);
+                d.scroll_jump = Some(d.change_rows[i]);
+                moved = true;
+            }
+        }
+        if !moved {
+            self.notice = Some(i18n::tr("diff.identical"));
+            self.notice_err = false;
+        }
+    }
+
+    /// What the diff top bar and status bar show, snapshotted out of `self`.
+    fn diff_bar(&self) -> Option<DiffBar> {
+        let d = self.diff.as_ref()?;
+        Some(DiffBar {
+            a_name: d.a_name.clone(),
+            b_name: d.b_name.clone(),
+            a_tip: d.a.path.display().to_string(),
+            b_tip: d.b.path.display().to_string(),
+            a_size: fmt_mb(d.a.len),
+            b_size: fmt_mb(d.b.len),
+            stats: d.doc.as_ref().map(|doc| doc.diff.stats),
+            degraded: d.doc.as_ref().is_some_and(|doc| doc.diff.degraded),
+            ms: d.ms,
+            changes: d.change_rows.len(),
+            pos: d.pos,
+        })
+    }
+
     /// Switch the UI language, persist the setting, and drop cached row
     /// galleys (the truncation note is translated and lives in them).
     fn set_language(&mut self, setting: String) {
@@ -789,6 +1171,10 @@ impl App {
         let display = i18n::language_name(&setting);
         self.language = setting.clone();
         self.row_cache.clear();
+        if let Some(d) = &mut self.diff {
+            d.cache_a.clear();
+            d.cache_b.clear();
+        }
         let save_error = config::save_language(&self.settings_path, &setting)
             .err()
             .map(|e| e.to_string());
@@ -846,6 +1232,10 @@ impl App {
     fn reload_rules(&mut self) {
         self.rules = RuleSet::load(config::find_existing().as_deref());
         self.row_cache.clear();
+        if let Some(d) = &mut self.diff {
+            d.cache_a.clear();
+            d.cache_b.clear();
+        }
         if let Some(e) = &self.rules.error {
             self.notice = Some(i18n::tr_args("notice.rules_error", &[("error", e)]));
             self.notice_err = true;
@@ -862,6 +1252,12 @@ impl App {
     }
 
     fn set_follow(&mut self, on: bool) {
+        if on && self.diff.is_some() {
+            // The diff compares two static snapshots; there is no tail to follow.
+            self.notice = Some(i18n::tr("notice.diff_no_follow"));
+            self.notice_err = false;
+            return;
+        }
         self.follow = on;
         if on {
             // Turning follow on always means "show me the tail": whatever was
@@ -1107,6 +1503,27 @@ impl App {
 
     // ------------------------------------------------------------------ UI
 
+    /// The language label + dropdown, shared by the single-file and diff bars.
+    fn language_combo(&mut self, ui: &mut egui::Ui) {
+        ui.label(
+            egui::RichText::new(i18n::tr("ui.language"))
+                .color(palette::GUTTER)
+                .small(),
+        );
+        let mut language = self.language.clone();
+        egui::ComboBox::from_id_salt("language")
+            .width(80.0)
+            .selected_text(i18n::language_name(&self.language))
+            .show_ui(ui, |ui| {
+                for code in i18n::CHOICES {
+                    ui.selectable_value(&mut language, code.to_string(), i18n::language_name(code));
+                }
+            });
+        if language != self.language {
+            self.set_language(language);
+        }
+    }
+
     fn top_bar(&mut self, ui: &mut egui::Ui) {
         egui::Panel::top("top").show(ui, |ui| {
             // Wrapping, not clipping: a verbose translation must push controls to
@@ -1204,23 +1621,7 @@ impl App {
                     self.dirty = true;
                 }
                 ui.separator();
-                ui.label(
-                    egui::RichText::new(i18n::tr("ui.language"))
-                        .color(palette::GUTTER)
-                        .small(),
-                );
-                let mut language = self.language.clone();
-                egui::ComboBox::from_id_salt("language")
-                    .width(80.0)
-                    .selected_text(i18n::language_name(&self.language))
-                    .show_ui(ui, |ui| {
-                        for code in i18n::CHOICES {
-                            ui.selectable_value(&mut language, code.to_string(), i18n::language_name(code));
-                        }
-                    });
-                if language != self.language {
-                    self.set_language(language);
-                }
+                self.language_combo(ui);
 
                 ui.label(
                     egui::RichText::new(i18n::tr("ui.encoding"))
@@ -1411,6 +1812,255 @@ impl App {
                 });
             });
         });
+    }
+
+    // ------------------------------------------------------------ diff view
+
+    /// Top bar of the diff view: leave-diff, both file names, the
+    /// `+N / -M / =K` summary, previous/next difference and the language
+    /// dropdown. `--follow` / open errors show up as a notice here too.
+    fn diff_top_bar(&mut self, ui: &mut egui::Ui) {
+        let Some(bar) = self.diff_bar() else {
+            return;
+        };
+        let mut exit = false;
+        let mut step: Option<bool> = None;
+        egui::Panel::top("diff_top").show(ui, |ui| {
+            ui.horizontal_wrapped(|ui| {
+                if ui
+                    .button(i18n::tr("diff.exit"))
+                    .on_hover_text(i18n::tr("diff.exit_tip"))
+                    .clicked()
+                {
+                    exit = true;
+                }
+                ui.separator();
+                ui.label(egui::RichText::new(&bar.a_name).strong())
+                    .on_hover_text(&bar.a_tip);
+                ui.label(
+                    egui::RichText::new(&bar.a_size)
+                        .color(palette::GUTTER)
+                        .small(),
+                );
+                ui.label(egui::RichText::new("↔").color(palette::GUTTER));
+                ui.label(egui::RichText::new(&bar.b_name).strong())
+                    .on_hover_text(&bar.b_tip);
+                ui.label(
+                    egui::RichText::new(&bar.b_size)
+                        .color(palette::GUTTER)
+                        .small(),
+                );
+                ui.separator();
+                match bar.stats {
+                    None => {
+                        ui.label(
+                            egui::RichText::new(i18n::tr("diff.computing")).color(palette::GUTTER),
+                        );
+                    }
+                    Some(s) => {
+                        let added = s.added.to_string();
+                        let removed = s.removed.to_string();
+                        let equal = s.equal.to_string();
+                        ui.label(
+                            egui::RichText::new(i18n::tr_args("diff.added", &[("count", &added)]))
+                                .color(palette::DIFF_ADD_BAR),
+                        )
+                        .on_hover_text(i18n::tr("diff.stats_tip"));
+                        ui.label(egui::RichText::new("/").color(palette::GUTTER));
+                        ui.label(
+                            egui::RichText::new(i18n::tr_args(
+                                "diff.removed",
+                                &[("count", &removed)],
+                            ))
+                            .color(palette::DIFF_DEL_BAR),
+                        );
+                        ui.label(egui::RichText::new("/").color(palette::GUTTER));
+                        ui.label(
+                            egui::RichText::new(i18n::tr_args("diff.equal", &[("count", &equal)]))
+                                .color(palette::GUTTER),
+                        );
+                        ui.separator();
+                        if ui
+                            .button("◀")
+                            .on_hover_text(i18n::tr("diff.prev_tip"))
+                            .clicked()
+                        {
+                            step = Some(false);
+                        }
+                        if ui
+                            .button("▶")
+                            .on_hover_text(i18n::tr("diff.next_tip"))
+                            .clicked()
+                        {
+                            step = Some(true);
+                        }
+                    }
+                }
+                if let Some(n) = &self.notice {
+                    let color = if self.notice_err {
+                        egui::Color32::from_rgb(0xff, 0x8a, 0x8a)
+                    } else {
+                        palette::GUTTER
+                    };
+                    ui.label(egui::RichText::new(n).color(color).small());
+                }
+                ui.separator();
+                self.language_combo(ui);
+            });
+        });
+        if exit {
+            let path = self.diff.as_ref().map(|d| d.a.path.clone());
+            if let Some(path) = path {
+                self.open(path);
+            }
+        } else if let Some(forward) = step {
+            self.step_diff(forward);
+        }
+    }
+
+    /// Bottom bar of the diff view: which difference the view is at (k / K),
+    /// the comparison time and the F7 / Shift+F7 hint.
+    fn diff_status_bar(&mut self, ui: &mut egui::Ui) {
+        let Some(bar) = self.diff_bar() else {
+            return;
+        };
+        let degraded_color = egui::Color32::from_rgb(0xff, 0xd1, 0x66);
+        egui::Panel::bottom("diff_status").show(ui, |ui| {
+            ui.horizontal(|ui| {
+                match bar.stats {
+                    None => {
+                        ui.label(
+                            egui::RichText::new(i18n::tr("diff.computing")).color(palette::GUTTER),
+                        );
+                    }
+                    Some(_) if bar.changes == 0 => {
+                        ui.label(
+                            egui::RichText::new(i18n::tr("diff.identical")).color(palette::GUTTER),
+                        );
+                    }
+                    Some(_) => {
+                        let index = bar.pos.map(|p| p + 1).unwrap_or(0).to_string();
+                        let count = bar.changes.to_string();
+                        ui.label(i18n::tr_args(
+                            "diff.pos",
+                            &[("index", &index), ("count", &count)],
+                        ));
+                        if bar.degraded {
+                            ui.separator();
+                            ui.label(
+                                egui::RichText::new(i18n::tr("diff.degraded"))
+                                    .color(degraded_color),
+                            );
+                        }
+                    }
+                }
+                if let Some(ms) = bar.ms {
+                    ui.separator();
+                    let ms = ms.to_string();
+                    ui.label(
+                        egui::RichText::new(i18n::tr_args("diff.computed", &[("ms", &ms)]))
+                            .color(palette::GUTTER),
+                    );
+                }
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.label(
+                        egui::RichText::new(i18n::tr("diff.shortcuts"))
+                            .color(palette::GUTTER)
+                            .small(),
+                    );
+                });
+            });
+        });
+    }
+
+    /// Diff view body: side-by-side virtual rows, only the visible ones laid
+    /// out; left pane is file a, right pane file b.
+    fn diff_body(&mut self, ui: &mut egui::Ui) {
+        let Self {
+            diff,
+            rules,
+            font,
+            row_height,
+            char_w,
+            ..
+        } = self;
+        let row_h = *row_height;
+        let cw = *char_w;
+        egui::CentralPanel::default()
+            .frame(egui::Frame {
+                fill: palette::BG,
+                ..Default::default()
+            })
+            .show(ui, |ui| {
+                let Some(d) = diff.as_mut() else {
+                    return;
+                };
+                let Some(doc) = d.doc.as_ref() else {
+                    ui.centered_and_justified(|ui| {
+                        ui.label(
+                            egui::RichText::new(i18n::tr("diff.computing"))
+                                .color(palette::GUTTER)
+                                .size(17.0),
+                        );
+                    });
+                    return;
+                };
+                if d.total_rows == 0 {
+                    ui.centered_and_justified(|ui| {
+                        ui.label(
+                            egui::RichText::new(i18n::tr("diff.identical"))
+                                .color(palette::GUTTER)
+                                .size(17.0),
+                        );
+                    });
+                    return;
+                }
+                let hunks = &doc.diff.hunks;
+                let a_data: &[u8] = &d.a.data;
+                let b_data: &[u8] = &d.b.data;
+                let segs = &d.segs;
+                let num_a = d.num_width_a;
+                let num_b = d.num_width_b;
+                let total = d.total_rows;
+                let cache_a = &mut d.cache_a;
+                let cache_b = &mut d.cache_b;
+                let mut area = egui::ScrollArea::vertical().auto_shrink([false, false]);
+                let jump = d.scroll_jump.take();
+                d.jumped = jump.is_some();
+                if let Some(row) = jump {
+                    // the difference lands on the top row, so "diff k / K" stays
+                    // correct even after the user scrolls a little from there
+                    area = area.vertical_scroll_offset(row as f32 * row_h);
+                }
+                ui.spacing_mut().item_spacing.y = 0.0;
+                let out = area.show_rows(ui, row_h, total, |ui, range| {
+                    for row in range {
+                        let (rect, _) = ui.allocate_exact_size(
+                            egui::vec2(ui.available_width(), row_h),
+                            egui::Sense::hover(),
+                        );
+                        if !ui.is_rect_visible(rect) {
+                            continue;
+                        }
+                        if let Some(info) = diff::row_at(hunks, segs, row) {
+                            draw_diff_row(
+                                ui, rect, &info, doc, a_data, b_data, rules, font, cw, num_a,
+                                num_b, cache_a, cache_b,
+                            );
+                        }
+                    }
+                });
+                // A manual scroll re-syncs "diff k / K" from the top visible
+                // row; the frame that applied our own jump keeps the index it
+                // set (the difference may not reach the top when the file ends
+                // before the viewport does).
+                let off_y = out.state.clamped_offset().y;
+                if !d.jumped && (off_y - d.last_offset_y).abs() > 0.5 {
+                    let top_row = (off_y / row_h).max(0.0) as usize;
+                    d.pos = diff::current_change(&d.change_rows, top_row);
+                }
+                d.last_offset_y = off_y;
+            });
     }
 
     fn body(&mut self, ui: &mut egui::Ui) {
@@ -2332,6 +2982,10 @@ impl App {
                 self.open(p);
             }
         }
+        if self.diff.is_some() {
+            self.handle_diff_keys(ctx);
+            return;
+        }
         let find = ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::F));
         if find {
             if self.ui.goto_open {
@@ -2385,6 +3039,180 @@ impl App {
         }
         self.handle_hscroll_keys(ctx);
     }
+
+    /// Keys that belong to the diff view: `F7` / `Shift+F7` step through the
+    /// differences (Shift first — `consume_key` ignores extra modifiers), and
+    /// `Ctrl+R` still reloads highlight rules.
+    fn handle_diff_keys(&mut self, ctx: &egui::Context) {
+        let prev = ctx.input_mut(|i| i.consume_key(egui::Modifiers::SHIFT, egui::Key::F7));
+        if prev {
+            self.step_diff(false);
+        } else if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::F7)) {
+            self.step_diff(true);
+        }
+        let reload = ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::R));
+        if reload {
+            self.reload_rules();
+        }
+    }
+}
+
+/// Gutter width of a diff pane, in points: digits × cell width + padding.
+fn diff_gutter_w(num_w: usize, char_w: f32) -> f32 {
+    num_w as f32 * char_w + 12.0
+}
+
+/// Paint one visible side-by-side row: changed-line backgrounds, the divider,
+/// then each pane's gutter number and clipped text.
+#[allow(clippy::too_many_arguments)]
+fn draw_diff_row(
+    ui: &egui::Ui,
+    rect: egui::Rect,
+    info: &diff::Row,
+    doc: &DiffDoc,
+    a_data: &[u8],
+    b_data: &[u8],
+    rules: &RuleSet,
+    font: &egui::FontId,
+    char_w: f32,
+    num_w_a: usize,
+    num_w_b: usize,
+    cache_a: &mut RowCache,
+    cache_b: &mut RowCache,
+) {
+    let split_x = rect.left() + (rect.width() * 0.5).floor();
+    let left_pane = egui::Rect::from_min_max(
+        rect.left_top(),
+        egui::pos2((split_x - 1.0).max(rect.left()), rect.bottom()),
+    );
+    let right_pane = egui::Rect::from_min_max(
+        egui::pos2((split_x + 1.0).min(rect.right()), rect.top()),
+        rect.right_bottom(),
+    );
+    let painter = ui.painter();
+    let left_changed = info.kind != RowKind::Equal && info.a.is_some();
+    let right_changed = info.kind != RowKind::Equal && info.b.is_some();
+    if left_changed {
+        painter.rect_filled(left_pane, 0.0, palette::DIFF_DEL_BG);
+        let bar =
+            egui::Rect::from_min_size(left_pane.left_top(), egui::vec2(3.0, left_pane.height()));
+        painter.rect_filled(bar, 0.0, palette::DIFF_DEL_BAR);
+    }
+    if right_changed {
+        painter.rect_filled(right_pane, 0.0, palette::DIFF_ADD_BG);
+        let bar =
+            egui::Rect::from_min_size(right_pane.left_top(), egui::vec2(3.0, right_pane.height()));
+        painter.rect_filled(bar, 0.0, palette::DIFF_ADD_BAR);
+    }
+    painter.rect_filled(
+        egui::Rect::from_min_size(
+            egui::pos2(split_x, rect.top()),
+            egui::vec2(1.0, rect.height()),
+        ),
+        0.0,
+        palette::DIVIDER,
+    );
+    if let Some(line) = info.a {
+        if let Some(bytes) = doc.a_bytes(a_data, line) {
+            paint_diff_side(
+                ui,
+                rect,
+                left_pane.left(),
+                left_pane.right(),
+                diff_gutter_w(num_w_a, char_w),
+                line,
+                doc.a_enc,
+                bytes,
+                rules,
+                font,
+                cache_a,
+                left_changed,
+            );
+        }
+    }
+    if let Some(line) = info.b {
+        if let Some(bytes) = doc.b_bytes(b_data, line) {
+            paint_diff_side(
+                ui,
+                rect,
+                right_pane.left(),
+                right_pane.right(),
+                diff_gutter_w(num_w_b, char_w),
+                line,
+                doc.b_enc,
+                bytes,
+                rules,
+                font,
+                cache_b,
+                right_changed,
+            );
+        }
+    }
+}
+
+/// Paint one side of a diff row: the right-aligned line number in the gutter,
+/// then the highlighted text clipped to the pane so it can never spill over
+/// the divider. Lines are decoded and laid out only for the visible rows and
+/// cached per side.
+#[allow(clippy::too_many_arguments)]
+fn paint_diff_side(
+    ui: &egui::Ui,
+    rect: egui::Rect,
+    pane_left: f32,
+    pane_right: f32,
+    gutter_w: f32,
+    line: usize,
+    enc: Encoding,
+    bytes: &[u8],
+    rules: &RuleSet,
+    font: &egui::FontId,
+    cache: &mut RowCache,
+    changed: bool,
+) {
+    ui.painter().text(
+        egui::pos2(pane_left + gutter_w - 6.0, rect.top()),
+        egui::Align2::RIGHT_TOP,
+        (line + 1).to_string(),
+        font.clone(),
+        if changed {
+            palette::TEXT
+        } else {
+            palette::GUTTER
+        },
+    );
+    let galley = if let Some(g) = cache.get(line) {
+        g
+    } else {
+        let text = enc.decode(bytes);
+        let (shown, omitted) = render::truncate_for_display(&text);
+        let runs = rules.runs(shown);
+        let spec = RowSpec {
+            line,
+            text: shown,
+            omitted,
+            runs: &runs,
+            rules,
+            matches: &[],
+            font: font.clone(),
+            base_color: palette::TEXT,
+        };
+        let g = render::layout_row(ui.ctx(), &spec);
+        cache.put(line, g.clone());
+        g
+    };
+    let content_x = pane_left + gutter_w;
+    if content_x >= pane_right {
+        return;
+    }
+    let clip = egui::Rect::from_min_max(
+        egui::pos2(content_x, rect.top()),
+        egui::pos2(pane_right, rect.bottom()),
+    );
+    ui.painter().with_clip_rect(clip).galley(
+        egui::pos2(content_x, rect.top()),
+        galley,
+        palette::TEXT,
+    );
 }
 
 /// One `key / value` row of the detail tab. The value is selectable, and the
@@ -2436,6 +3264,7 @@ impl eframe::App for App {
         self.handle_input(&ctx);
         self.refresh_if_grown(&ctx);
         self.poll_index();
+        self.poll_diff(&ctx);
         self.resolve_pending_select();
         self.follow_state.on_grow(self.total_lines);
         if self.follow_state.take_truncation() {
@@ -2458,11 +3287,17 @@ impl eframe::App for App {
         }
 
         self.step_scroll_bench(&ctx);
-        self.top_bar(ui);
-        self.filter_bar(ui);
-        self.status_bar(ui);
-        self.sidebar_ui(ui);
-        self.body(ui);
+        if self.diff.is_some() {
+            self.diff_top_bar(ui);
+            self.diff_status_bar(ui);
+            self.diff_body(ui);
+        } else {
+            self.top_bar(ui);
+            self.filter_bar(ui);
+            self.status_bar(ui);
+            self.sidebar_ui(ui);
+            self.body(ui);
+        }
         self.goto_window(&ctx);
     }
 }

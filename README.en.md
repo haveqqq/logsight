@@ -35,6 +35,10 @@ viewer, not an editor.
 - **search navigation and go-to-line** — with search hits, `F3` / `Shift+F3` step through them with
   wrap-around (the status bar shows match k / N and the view scrolls to the row and hit column);
   `Ctrl+G` or clicking the status-bar line number opens a jump-to-line box (`Enter` jumps, `Esc` cancels)
+- **side-by-side log diff** — `logsight a.log b.log` compares the two files line by line: hashed
+  lines, trimmed common prefix/suffix, Myers on the differing middle; two virtual-scrolled panes
+  with their own line numbers, red removals, green additions and paired replacements; `+N / -M / =K`
+  in the bar, `F7` / `Shift+F7` jump between differences, the status bar shows `diff k / K`
 - **English / 简体中文 UI** — switches instantly, follows the system language by default, and
   takes community translations from a `locales/` folder next to the exe (no rebuild)
 - **bundled Noto Sans Mono CJK SC** (OFL 1.1): Latin, Cyrillic, Chinese, Japanese and Korean
@@ -71,6 +75,8 @@ elsewhere.
 
 ```sh
 logsight big.log                       # open the viewer
+logsight a.log b.log                   # side-by-side diff view
+logsight a.log --bench-diff b.log      # headless diff benchmark (hash + diff timings, memory)
 logsight --toml rules.toml big.log     # extra highlight rules
 logsight --lang zh-CN big.log          # force the UI language (auto | en | zh-CN | zh-TW | ja | ko | de | en-XA)
 logsight --follow app.log              # start in follow-tail mode
@@ -80,6 +86,14 @@ logsight --bench-scroll big.log        # scroll 10 000 rows, print frame timings
 ```
 
 You can also drop a file onto the window, or use **Open**.
+
+Two positional paths open the **diff view** (`logsight a.log b.log`). The comparison runs on a
+worker thread (the bar shows `comparing files…`, then `+N / -M / =K`) and the window switches to
+the side-by-side panes. The existing flags keep their single-file meaning: `--bench`,
+`--bench-window` and `--bench-scroll` ignore a second path, `--follow` with two files only shows a
+notice (follow-tail does not apply to two static snapshots), and `--goto` / `--sidebar` are
+single-file options. Inside the diff view **Single view** (or `Ctrl+O`, or dropping a file) leaves
+the diff and opens the first file on its own.
 
 `logsight.toml` is picked up automatically from next to the exe, then from the current
 directory (override with `--toml`); see `logsight.toml.example`.
@@ -109,8 +123,10 @@ becomes `[!!key!!]`, so anything that still reads like English is missing from t
 | right sidebar · detail | clicking any row shows the full line (wrapped, selectable, copyable) with `copy` / `close`; a valid JSON line also lists its fields (`key / value`, nested values as compact JSON, each field copyable in full); `Esc` closes it, clicking the same row toggles |
 | go-to-line box | `Ctrl+G` or click the line number in the status bar; type a line in 1..=total lines, `Enter` jumps and selects it, `Esc` cancels; numbers past the end clamp to the last line, while 0, negative and non-numeric input keeps the box open with a hint |
 | status bar | current line (click to jump to a line) / visible rows · encoding + `auto-detected`/`manual` · index progress or index time · match count + current match k / N + scan time · working set / private memory |
+| diff view | `logsight a.log b.log` (side-by-side only). Top bar: **Single view**, both file names + sizes, `+added` (right file) / `-removed` (left file) / `=identical`, `◀` / `▶` difference buttons, language dropdown. Body: two panes split in half, each with its own line-number gutter — removed lines tinted red on the left, added lines tinted green on the right, replacements paired row by row (rows past the shorter side are plain inserts/deletes), equal rows aligned; only visible rows are decoded and laid out; text is clipped at the pane edge (no horizontal scrolling) and there is no detail panel. Status bar: `diff k / K`, the comparison time, and the F7 hint |
 
 Shortcuts: `Ctrl+O` open · `Ctrl+F` focus search · `F3` next match · `Shift+F3` previous match · `Ctrl+G` go to line · `Ctrl+R` reload rules · `Ctrl+]` toggle the right sidebar · `Esc` close detail / clear search.
+In the diff view: `F7` next difference · `Shift+F7` previous difference · `Ctrl+O` open (leaves the diff) · `Ctrl+R` reload rules. Differences wrap around; `diff k / K` counts from 1 and `diff 0 / K` means the view is still above the first difference.
 `↑/↓` and `PageUp/PageDown` scroll vertically; `←/→`, `Home/End` and `Shift+wheel` scroll sideways (the line-number gutter stays put).
 
 Typing in the search box triggers a debounce-free scan of the whole file; while it runs the
@@ -218,6 +234,42 @@ from the previous offset. Searches are *not* re-run automatically on append (the
 "file grew — results stale"), because re-scanning gigabytes on every append would be worse than
 useless.
 
+### Diff (`src/diff.rs`, `src/main.rs`)
+
+`logsight a.log b.log` compares two files line by line, never byte by byte:
+
+- **scan** — each file is walked once with `find_nl` for the encoding's newline width, CR of a
+  CRLF pair trimmed, and every line reduced to a 64-bit hash (`hash_line`: FNV-style over 8-byte
+  chunks with the length mixed into the seed). The hash is taken over the *decoded* line text, so
+  the same text in two encodings compares equal and a CRLF-vs-LF difference is not a difference.
+  Each side keeps one `u64` start offset per line (8 bytes/line) for on-demand decoding; the hash
+  vector is dropped as soon as the diff exists.
+- **trim** — the common prefix and suffix are matched on the hash arrays (O(N), the usual case for
+  real logs) and become one `Equal` hunk each. Pure appends and truncations stop here.
+- **Myers** — the differing middle goes through Myers' O(ND) shortest-edit-script search on the
+  hash slices, with the trace stored as per-`d` windows: `(D+1)² × 4` bytes instead of `2·D²`.
+  Limits: `MAX_D = 2000` edits (≈ 16 MB trace, ≈ 4 M diagonal steps) and `MAX_STEPS = 200 000 000`
+  comparisons. Exceeding either (or 10⁹ lines) does not fail: the middle becomes one `Replace`
+  block and the diff is marked `degraded`, which the status bar says ("too many differences — the
+  differing middle is shown as one block"). Prefix and suffix stay exact either way.
+- **hunks** — the script is coalesced into `Equal { a, b, len }`, `Delete { a, len }`,
+  `Insert { b, len }` and `Replace { a, b, del, ins }`; a run of deletes and inserts between two
+  Equal runs becomes one `Replace` whichever order Myers produced them in. `Stats` (`+added /
+  -removed / =equal`) is derived from the hunks.
+- **rows** — `side_by_side_rows` maps hunks to visual rows: Equal/Delete/Insert take `len` rows,
+  Replace takes `max(del, ins)` rows pairing `a + i` with `b + i` and leaving the shorter side
+  blank (`row_at` reports the rows past the short side as plain Insert/Delete rows).
+  `change_rows` lists the start row of every difference — what F7 steps through and what
+  `diff k / K` counts (`current_change` maps the top visible row back to it).
+- **view** — the body is one `ScrollArea::vertical().show_rows(...)`: only visible rows exist.
+  Each side has its own `RowCache` keyed by line number, so scrolling back is a cache hit, and
+  line text is decoded from the mmap on demand (same 32 KiB row cutoff as the single-file view).
+  No per-line `String` is stored anywhere; the persistent cost is the two offset tables
+  (8 bytes per line per file — 104 MB for two 1 GB / 6.5 M-line files).
+- the comparison runs on a worker thread (`diff_files`) right after both files are mmapped, so the
+  first frame shows `comparing files…` instead of blocking; `poll_diff` picks the result up.
+  Leaving the diff drops both mappings and the doc.
+
 ### Internationalisation (`src/i18n.rs`, `locales/`)
 
 `rust-i18n` embeds `locales/en.yml` and `locales/zh-CN.yml` at compile time (`i18n!("locales")`,
@@ -324,6 +376,25 @@ painted frame, then closes. `--bench-scroll` drives a synthetic scroll through 1
 user does: new rows appear, get decoded, highlighted, laid out once, then come from the galley cache.
 The raw output of every run quoted above is in [`docs/bench.txt`](docs/bench.txt).
 
+### Diff
+
+`logsight a.log --bench-diff b.log` on the same machine (release build, 2026-12-16), logs from
+`scripts/gen_log.py` and a copy with a handful of edits. Ranges are min–max of three runs:
+
+| Case | Lines (a / b) | Scan (hash) a / b | Myers | Total | Peak private commit |
+|------|---------------|-------------------|-------|-------|---------------------|
+| 100 MB vs 100 MB, 5 inserted + 10 replaced + 3 deleted + 2 appended lines in 7 places | 636 629 / 636 633 | 72.7–74.3 ms / 72.4–73.3 ms | 0.7–0.8 ms | 161.1–163.1 ms | 46.1–46.6 MB |
+| 1 GB vs 1 GB, 1 replaced + 3 inserted + 2 deleted + 1 appended line in 4 places | 6 520 152 / 6 520 154 | 739.0–753.8 ms / 740.3–743.4 ms | 6.2–6.9 ms | 1 510.7–1 603.7 ms | 302.7–303.2 MB |
+| 100 MB vs 100 MB, completely different (`--seed 43`) | 636 629 / 636 824 | 72.8–73.7 ms / 72.1–72.9 ms | 9.0–9.6 ms (degraded: one Replace block) | 174.4–175.6 ms | 57.1 MB |
+
+The scan dominates: it is 8 bytes of start offset plus 8 bytes of hash per line, and everything
+else is integer hash comparisons. The 1 GB pair peaks at ~303 MB private commit (two 6.5 M-line
+hash vectors plus the offset tables during the scan; the hashes are freed before the window
+opens) and still finishes in 1.6 s — 1 GB files are usable for diffing as long as that memory is
+acceptable. `--bench-diff` also lays out the first 60 side-by-side rows through the real draw path
+in a headless egui context: 7.5–7.8 ms for the 100 MB pair. The raw output of the diff runs is at
+the end of [`docs/bench.txt`](docs/bench.txt).
+
 ## Tests
 
 ```sh
@@ -348,6 +419,13 @@ cargo test
   counts/labels
 - `tests/hscroll.rs` — the horizontal-scrolling wiring: content wider than the viewport,
   shift+wheel moves only the x axis, a plain wheel only the y axis
+- `tests/diff.rs` — identical files, pure insert / delete, replace (equal and unequal line counts),
+  empty files, prefix/suffix trimming, multiple hunks, hash sensitivity, the Myers edit cap and
+  its degrade-to-Replace path (with and without a trimmed prefix/suffix), row mapping
+  (`side_by_side_rows`, `row_at`, `change_rows`, `current_change`), `scan_lines` / `line_bytes`
+  (CRLF, no trailing newline, blank lines), 100 000-line mostly-equal and 80 000-line
+  all-different inputs, and a 300-case deterministic random-edit sweep (hunks replay both files,
+  rows show every line exactly once in order)
 - inline `#[cfg(test)]` unit tests in `detail.rs` (open/close/toggle, a very long line stays
   complete, invalid bytes become `U+FFFD`), `file.rs` (longest-line statistic), `search.rs`,
   `highlight.rs`, `render.rs` (content-width estimate, horizontal offset clamp),
@@ -372,6 +450,19 @@ label is replaced by `[!!key!!]`, so any remaining readable English is a hardcod
 
 ## Known limitations
 
+- **The diff view is side-by-side only** (no unified mode), does not scroll sideways (long lines
+  are clipped at the pane edge), and has no search, level filter or detail panel. It compares a
+  snapshot: follow-tail, `--goto` and `--sidebar` do not apply to it, and the only way back to the
+  single-file view is **Single view** (which opens the first file), `Ctrl+O`, or dropping a file.
+  Every difference is shown as `Delete`/`Insert`/`Replace` — there is no intra-line (character)
+  highlighting.
+- **Diff limits.** Lines are compared by 64-bit hash, so a hash collision would show two
+  different lines as equal (probability ≈ n²/2⁶⁵). When the edit distance exceeds 2 000 or the
+  search passes 2·10⁸ comparisons, the differing middle is shown as one `Replace` block and the
+  status bar flags it as degraded. Memory is linear in lines: 8 bytes per line per file for the
+  offset tables plus 8 bytes per line for the hashes during the comparison (two 1 GB /
+  6.5 M-line logs peak at ~303 MB private commit; above 10⁹ lines the diff degrades immediately)
+  — a 1 GB file is fine, a machine with little free RAM is the real limit.
 - **The horizontal scroll range is an estimate.** Indexing records the longest line's byte count
   and the view treats one byte as one monospace cell; CJK lines are overestimated, which only costs
   a little empty space on the right and never hides the end of a line. Text past 32 KiB of a row is
