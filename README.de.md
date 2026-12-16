@@ -33,6 +33,7 @@ Es übernimmt nur die Hälfte „große Datei + Log-Färbung“ von Werkzeugen w
 - Kodierungserkennung mit manueller Auswahl: UTF-8, UTF-16LE/BE, GBK, Big5, Shift_JIS, Windows-1252; ungültige Bytes werden zu `U+FFFD`, keine Zeile geht verloren
 - **horizontales Scrollen + rechte Seitenleiste** — Zeilen werden nie umbrochen, die Zeilennummern bleiben stehen; Shift+Mausrad, `←/→` und `Home/End` scrollen seitwärts, lange Zeilen werden erst bei 32 KiB gekürzt; ein Klick auf eine Zeile zeigt den **Volltext** in der rechten Seitenleiste (markierbar, kopierbar, `Esc` schließt)
 - **Dichtekarte** in dieser Seitenleiste — der ganzen Datei als ein senkrechter Streifen, eingefärbt danach, wo sich ERROR/WARN/INFO häufen; Klick oder Ziehen springt dorthin, der sichtbare Bereich ist umrahmt, und die Stufenzahlen darunter filtern genau wie die Kopfzeile (`Ctrl+]` schaltet die Seitenleiste, an der Kante ziehen ändert die Breite)
+- **Suchnavigation und Zeilensprung** — bei Suchtreffern springen `F3` / `Shift+F3` mit Umlauf durch die Trefferzeilen (Statusleiste zeigt Treffer k / N, Ansicht scrollt zur Zeile und Trefferspalte); `Ctrl+G` oder Klick auf die Zeilennummer in der Statusleiste öffnet ein Sprungfeld (`Enter` springt, `Esc` bricht ab)
 
 ## Screenshots
 
@@ -96,10 +97,13 @@ Nicht übersetzte Strings finden: mit `--lang en-XA` starten; alle übersetzten 
 | Hauptbereich | Zeilennummern (bleiben beim seitlichen Scrollen stehen) + virtuelles Scrollen, Level-Farben, Zeitstempel, JSON-Schlüssel/Strings/Zahlen, ERROR-Zeilen mit rotem Hintergrund, horizontaler Scrollbalken unten |
 | Seitenleiste · Karte | senkrechter Dichtestreifen der ganzen Datei (ERROR/WARN/INFO-Farben), Klick oder Ziehen springt zur Zeile, der sichtbare Bereich ist umrahmt; die Stufenzahlen darunter schalten denselben Filter wie die Kopfzeile; unter 900 px Fensterbreite startet die Seitenleiste eingeklappt, Zustand, Tab und Breite werden gemerkt |
 | Seitenleiste · Detail | Klick auf eine Zeile zeigt den Volltext (umgebrochen, markierbar, kopierbar) sowie `Kopieren` / `Schließen`; eine gültige JSON-Zeile listet zusätzlich ihre Felder (`key / value`, verschachtelte Werte als kompaktes JSON, jedes Feld vollständig kopierbar); `Esc` schließt, erneuter Klick auf dieselbe Zeile schaltet um |
-| Statusleiste | aktuelle Zeile / sichtbare Zeilen · Kodierung (automatisch/manuell) · Indexfortschritt oder -dauer · Trefferzahl und Suchdauer · Working Set / privater Speicher |
+| Zeilensprung-Feld | `Ctrl+G` oder Klick auf die Zeilennummer in der Statusleiste; Zeile in 1..=Gesamtzahl eingeben, `Enter` springt hin und wählt sie aus, `Esc` bricht ab; Werte über dem Dateiende werden auf die letzte Zeile geklemmt, 0, negative und nicht-numerische Eingaben lassen das Feld mit einem Hinweis offen |
+| Statusleiste | aktuelle Zeile (Klick springt zu einer Zeile) / sichtbare Zeilen · Kodierung (automatisch/manuell) · Indexfortschritt oder -dauer · Trefferzahl + aktueller Treffer k / N + Suchdauer · Working Set / privater Speicher |
 
-Tastenkürzel: `Ctrl+O` öffnen · `Ctrl+F` Suche · `Ctrl+R` Regeln neu laden · `Ctrl+]` rechte Seitenleiste · `Esc` Detail schließen / Suche leeren.
+Tastenkürzel: `Ctrl+O` öffnen · `Ctrl+F` Suche · `F3` nächster Treffer · `Shift+F3` vorheriger Treffer · `Ctrl+G` zu Zeile springen · `Ctrl+R` Regeln neu laden · `Ctrl+]` rechte Seitenleiste · `Esc` Detail schließen / Suche leeren.
 `↑/↓` und `PageUp/PageDown` scrollen vertikal, `←/→`, `Home/End` und `Shift+Mausrad` horizontal (die Zeilennummern bleiben stehen).
+
+Gibt es Suchtreffer, springen `F3` / `Shift+F3` mit Umlauf vorwärts / rückwärts durch die Trefferzeilen, wählen die Zeile aus, scrollen sie in den sichtbaren Bereich und seitlich zur Trefferspalte (Statusleiste: `Treffer k / N`). Ändern der Suchbedingung oder Kürzen/Rotation der Datei setzt die Trefferposition zurück; `F3` ohne Suchbegriff, ohne Treffer oder während des Scannens zeigt nur einen Hinweis. `Ctrl+G` (oder Klick auf die Zeilennummer in der Statusleiste) öffnet das Sprungfeld: Zeilennummern zählen ab 1, `Enter` springt hin und wählt die Zeile aus; Werte über dem Dateiende werden auf die letzte Zeile geklemmt, 0, negative und nicht-numerische Eingaben lassen das Feld mit einem Hinweis offen; `Esc` schließt nur das Feld.
 
 ## Konfiguration
 

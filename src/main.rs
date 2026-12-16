@@ -18,6 +18,7 @@ use logsight::file::{self, Encoding, Indexer, LineIndex, Refresh, Source};
 use logsight::follow::FollowState;
 use logsight::highlight::RuleSet;
 use logsight::levels::{self, Level, COUNT};
+use logsight::nav;
 use logsight::render::{self, palette, RowCache, RowSpec};
 use logsight::search::{Matcher, Query, ScanCtl};
 use logsight::sidebar::{self, Tab};
@@ -420,6 +421,11 @@ struct Ui {
     regex: bool,
     only_matching: bool,
     focus_search: bool,
+    /// Ctrl+G "go to line" popup: open, typed text, focus request, last error.
+    goto_open: bool,
+    goto_input: String,
+    goto_focus: bool,
+    goto_error: Option<nav::GotoError>,
 }
 
 struct ScanJob {
@@ -530,6 +536,8 @@ struct App {
 
     scan: Option<ScanJob>,
     result: Option<Arc<Vec<usize>>>,
+    /// Index into `result` of the current F3 / Shift+F3 hit.
+    match_pos: Option<usize>,
     scan_ms: Option<u64>,
     scan_progress: f32,
     result_stale: bool,
@@ -545,6 +553,9 @@ struct App {
     watch_flag: Arc<AtomicBool>,
 
     current_line: usize,
+    /// Line an explicit jump asked for; kept as `current_line` while it stays
+    /// visible instead of falling back to the topmost visible row.
+    anchor_line: Option<usize>,
     rss_mb: Option<f64>,
     private_mb: Option<f64>,
     rss_at: Instant,
@@ -620,6 +631,7 @@ impl App {
             level_filter: [true; COUNT],
             scan: None,
             result: None,
+            match_pos: None,
             scan_ms: None,
             scan_progress: 0.0,
             result_stale: false,
@@ -630,6 +642,7 @@ impl App {
             watcher: None,
             watch_flag: Arc::new(AtomicBool::new(false)),
             current_line: 0,
+            anchor_line: None,
             rss_mb: None,
             private_mb: None,
             rss_at: Instant::now(),
@@ -709,6 +722,9 @@ impl App {
         self.matcher = None;
         self.dirty = true;
         self.current_line = 0;
+        self.match_pos = None;
+        self.anchor_line = None;
+        self.close_goto();
         self.index = Arc::new(Mutex::new(LineIndex::new()));
         self.index_done = false;
         self.index_progress = 0.0;
@@ -928,6 +944,8 @@ impl App {
                 }
                 self.total_lines = 0;
                 self.current_line = 0;
+                self.match_pos = None;
+                self.anchor_line = None;
                 self.max_line_len = 0;
                 self.reset_hscroll();
                 self.clear_detail();
@@ -994,6 +1012,8 @@ impl App {
         }
         self.scan = None;
         self.result = None;
+        self.match_pos = None;
+        self.anchor_line = None;
         self.result_stale = false;
         self.scan_ms = None;
         self.scan_progress = 0.0;
@@ -1071,6 +1091,7 @@ impl App {
         let taken = job.out.lock().unwrap().take().unwrap_or(None);
         let ms = job.ms.load(Ordering::Relaxed);
         self.scan = None;
+        self.match_pos = None;
         self.scan_ms = Some(ms);
         match taken {
             Some(lines) => {
@@ -1300,7 +1321,12 @@ impl App {
                     pos.push(' ');
                     pos.push_str(&i18n::tr_args("status.shown", &[("count", &n.to_string())]));
                 }
-                ui.label(pos);
+                let line_resp = ui
+                    .add(egui::Label::new(pos).sense(egui::Sense::click()))
+                    .on_hover_text(i18n::tr("status.line_tip"));
+                if line_resp.clicked() {
+                    self.open_goto();
+                }
                 ui.separator();
                 if let Some(s) = &self.src {
                     ui.label(
@@ -1348,6 +1374,15 @@ impl App {
                         "status.matches",
                         &[("count", &r.len().to_string()), ("ms", &ms.to_string())],
                     ));
+                    if let Some(pos) = self.match_pos.filter(|&p| p < r.len()) {
+                        ui.label(i18n::tr_args(
+                            "status.match_pos",
+                            &[
+                                ("index", &(pos + 1).to_string()),
+                                ("count", &r.len().to_string()),
+                            ],
+                        ));
+                    }
                 }
                 ui.separator();
                 let na = "n/a".to_string();
@@ -1457,6 +1492,8 @@ impl App {
                         None => line.min(rows.saturating_sub(1)),
                     };
                     area = area.vertical_scroll_offset(row as f32 * row_h);
+                    self.anchor_line = Some(line);
+                    self.current_line = line;
                 }
                 if let Some(x) = self.h_target.take() {
                     area = area.horizontal_scroll_offset(x);
@@ -1466,6 +1503,7 @@ impl App {
                         // show the horizontal scroll bar and clamp the offset.
                         ui.set_min_width(content_w);
                         let first = range.start;
+                        let end = range.end;
                         for row in range {
                             let line = match &subset {
                                 Some(s) => match s.get(row) {
@@ -1476,18 +1514,33 @@ impl App {
                             };
                             self.paint_row(ui, line, gutter_left, gutter_w);
                         }
-                        if self.current_line != first && !self.follow {
-                            // status bar tracks the topmost visible row
-                            self.current_line = subset
-                                .as_ref()
-                                .and_then(|s| s.get(first).copied())
-                                .unwrap_or(first);
-                        }
-                        // The map marks this row whether following or not.
-                        self.view_top_line = subset
+                        let top_line = subset
                             .as_ref()
                             .and_then(|s| s.get(first).copied())
                             .unwrap_or(first);
+                        if self.follow {
+                            // follow-tail leaves `current_line` alone
+                        } else if let Some(anchor) = self.anchor_line {
+                            // A jumped-to line stays current while it is visible
+                            // (even when the scroll clamps it off the top edge).
+                            let visible = match &subset {
+                                Some(s) => s
+                                    .binary_search(&anchor)
+                                    .is_ok_and(|row| row >= first && row < end),
+                                None => anchor >= first && anchor < end,
+                            };
+                            if visible {
+                                self.current_line = anchor;
+                            } else {
+                                self.anchor_line = None;
+                                self.current_line = top_line;
+                            }
+                        } else if self.current_line != top_line {
+                            // status bar tracks the topmost visible row
+                            self.current_line = top_line;
+                        }
+                        // The map marks this row whether following or not.
+                        self.view_top_line = top_line;
                     });
                 self.view_rows = (out.inner_rect.height() / row_h).ceil() as usize;
                 // Remember the geometry; the offset is whatever egui ended up
@@ -1791,6 +1844,201 @@ impl App {
         self.scroll_jump = Some(line);
     }
 
+    // -------------------------------------------- search nav / go to line
+
+    fn open_goto(&mut self) {
+        self.ui.goto_open = true;
+        self.ui.goto_focus = true;
+        self.ui.goto_error = None;
+        self.ui.goto_input.clear();
+    }
+
+    fn close_goto(&mut self) {
+        self.ui.goto_open = false;
+        self.ui.goto_focus = false;
+        self.ui.goto_error = None;
+        self.ui.goto_input.clear();
+        // Release the keyboard so arrows/Home/End scroll the log again.
+        self.ctx.memory_mut(|m| m.stop_text_input());
+    }
+
+    fn confirm_goto(&mut self) {
+        match nav::parse_line_number(&self.ui.goto_input, self.total_lines) {
+            Ok(line) => {
+                self.close_goto();
+                self.jump_to_line(line);
+            }
+            Err(e) => self.ui.goto_error = Some(e),
+        }
+    }
+
+    /// Make `line` (0-based) the current and selected row, scroll it into view
+    /// and pause follow-tail. Shared by F3/Shift+F3 and Ctrl+G.
+    fn jump_to_line(&mut self, line: usize) {
+        if line >= self.total_lines {
+            return;
+        }
+        let hidden = self
+            .subset()
+            .is_some_and(|s| s.binary_search(&line).is_err());
+        self.follow_state.on_jump();
+        self.current_line = line;
+        self.anchor_line = Some(line);
+        self.scroll_jump = Some(line);
+        self.detail.open(line);
+        self.refresh_detail_text();
+        if hidden {
+            self.notice = Some(i18n::tr_args(
+                "notice.line_hidden",
+                &[("line", &(line + 1).to_string())],
+            ));
+            self.notice_err = false;
+        }
+    }
+
+    /// F3 (forward) / Shift+F3 (backward): step through the current hits with
+    /// wrap-around. A no-op with a notice when there is nothing to step over.
+    fn step_match(&mut self, ctx: &egui::Context, forward: bool) {
+        if self.matcher.is_none() {
+            self.notice = Some(i18n::tr("notice.no_search"));
+            self.notice_err = false;
+            return;
+        }
+        let len = self.result.as_ref().map_or(0, |r| r.len());
+        if len == 0 {
+            let key = if self.scan.is_some() {
+                "notice.search_pending"
+            } else {
+                "notice.no_matches"
+            };
+            self.notice = Some(i18n::tr(key));
+            self.notice_err = false;
+            return;
+        }
+        let pos = if forward {
+            nav::next_match(self.match_pos, len)
+        } else {
+            nav::prev_match(self.match_pos, len)
+        };
+        self.match_pos = pos;
+        let Some(line) = pos.and_then(|i| self.result.as_ref()?.get(i).copied()) else {
+            return;
+        };
+        self.jump_to_line(line);
+        self.reveal_match_column(ctx, line);
+    }
+
+    /// Content x (points from the first character cell) of the first hit on
+    /// `line`, measured in the log font so wide CJK glyphs are accounted for.
+    fn match_column_x(&self, ctx: &egui::Context, line: usize) -> Option<f32> {
+        let matcher = self.matcher.as_ref()?;
+        let src = self.src.as_ref()?;
+        let text = {
+            let idx = self.index.lock().unwrap();
+            let (a, b) = file::line_range(&src.data, &idx, src.enc, line)?;
+            src.enc.decode(&src.data[a..b])
+        };
+        let (shown, _) = render::truncate_for_display(&text);
+        let start = matcher.spans(shown.as_bytes(), 1).first()?.0;
+        if !shown.is_char_boundary(start) {
+            return None;
+        }
+        let prefix = shown[..start].to_string();
+        let galley = ctx.fonts_mut(|f| f.layout_no_wrap(prefix, self.font.clone(), palette::TEXT));
+        Some(galley.size().x)
+    }
+
+    /// Scroll sideways just enough to bring the hit column into view.
+    fn reveal_match_column(&mut self, ctx: &egui::Context, line: usize) {
+        let visible_w = self.viewport_w - self.gutter_width();
+        if visible_w <= 0.0 {
+            return;
+        }
+        let Some(x) = self.match_column_x(ctx, line) else {
+            return;
+        };
+        let target = nav::reveal_x(self.h_offset, x, visible_w, self.char_w);
+        let clamped = render::clamp_h_offset(target, self.content_w, self.viewport_w);
+        if (clamped - self.h_offset).abs() > 0.5 {
+            self.h_target = Some(clamped);
+        }
+    }
+
+    /// Small overlay for Ctrl+G / clicking the status-bar line number.
+    fn goto_window(&mut self, ctx: &egui::Context) {
+        if !self.ui.goto_open {
+            return;
+        }
+        let total = self.total_lines;
+        let total_text = total.to_string();
+        let mut confirm = false;
+        let mut cancel = false;
+        egui::Window::new(i18n::tr("goto.title"))
+            .collapsible(false)
+            .resizable(false)
+            .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+            .show(ctx, |ui| {
+                ui.horizontal(|ui| {
+                    ui.label(if total == 0 {
+                        i18n::tr("goto.no_lines")
+                    } else {
+                        i18n::tr_args("goto.hint", &[("total", &total_text)])
+                    });
+                    let resp = ui.add(
+                        egui::TextEdit::singleline(&mut self.ui.goto_input)
+                            .id_salt("goto_line_input")
+                            .desired_width(84.0)
+                            .hint_text(i18n::tr("goto.input_hint")),
+                    );
+                    if self.ui.goto_focus {
+                        resp.request_focus();
+                        self.ui.goto_focus = false;
+                    }
+                    if resp.changed() {
+                        self.ui.goto_error = None;
+                    }
+                    if ui.button(i18n::tr("goto.confirm")).clicked() {
+                        confirm = true;
+                    }
+                    if ui.button(i18n::tr("goto.cancel")).clicked() {
+                        cancel = true;
+                    }
+                });
+                let error_color = egui::Color32::from_rgb(0xff, 0x8a, 0x8a);
+                match self.ui.goto_error {
+                    Some(nav::GotoError::NoLines) => {
+                        ui.label(
+                            egui::RichText::new(i18n::tr("goto.no_lines"))
+                                .color(error_color)
+                                .small(),
+                        );
+                    }
+                    Some(_) => {
+                        ui.label(
+                            egui::RichText::new(i18n::tr_args(
+                                "goto.invalid",
+                                &[("total", &total_text)],
+                            ))
+                            .color(error_color)
+                            .small(),
+                        );
+                    }
+                    None => {
+                        ui.label(
+                            egui::RichText::new(i18n::tr("goto.keys_tip"))
+                                .color(palette::GUTTER)
+                                .small(),
+                        );
+                    }
+                }
+            });
+        if cancel {
+            self.close_goto();
+        } else if confirm {
+            self.confirm_goto();
+        }
+    }
+
     // -------------------------------------------------------- right sidebar
 
     /// The right panel: a tab strip, then either the density map or the detail
@@ -2086,7 +2334,24 @@ impl App {
         }
         let find = ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::F));
         if find {
+            if self.ui.goto_open {
+                self.close_goto();
+            }
             self.ui.focus_search = true;
+        }
+        let goto_key = ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::G));
+        if goto_key {
+            if self.ui.goto_open {
+                self.ui.goto_focus = true;
+            } else {
+                self.open_goto();
+            }
+        }
+        if self.ui.goto_open {
+            let enter = ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Enter));
+            if enter {
+                self.confirm_goto();
+            }
         }
         let reload = ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::R));
         if reload {
@@ -2098,12 +2363,24 @@ impl App {
         }
         let esc = ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
         if esc {
-            if self.detail.is_open() {
+            if self.ui.goto_open {
+                self.close_goto();
+            } else if self.detail.is_open() {
                 self.clear_detail();
             } else if !self.ui.search.is_empty() {
                 self.ui.search.clear();
                 self.ui.only_matching = false;
                 self.dirty = true;
+            }
+        }
+        if !self.ui.goto_open {
+            // Shift+F3 first: `consume_key` ignores extra Shift, so checking
+            // plain F3 first would swallow Shift+F3 as "next".
+            let prev = ctx.input_mut(|i| i.consume_key(egui::Modifiers::SHIFT, egui::Key::F3));
+            if prev {
+                self.step_match(ctx, false);
+            } else if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::F3)) {
+                self.step_match(ctx, true);
             }
         }
         self.handle_hscroll_keys(ctx);
@@ -2186,5 +2463,6 @@ impl eframe::App for App {
         self.status_bar(ui);
         self.sidebar_ui(ui);
         self.body(ui);
+        self.goto_window(&ctx);
     }
 }

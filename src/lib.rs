@@ -9,6 +9,7 @@ pub mod fonts;
 pub mod highlight;
 pub mod i18n;
 pub mod levels;
+pub mod nav;
 pub mod render;
 pub mod search;
 pub mod sidebar;

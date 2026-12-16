@@ -32,6 +32,9 @@ viewer, not an editor.
 - **density map** in that sidebar — one vertical strip for the whole file, coloured by where
   ERROR/WARN/INFO pile up; click or drag it to jump, the visible range is marked, and the level
   counts underneath filter exactly like the top bar (`Ctrl+]` toggles the sidebar, drag its edge to resize)
+- **search navigation and go-to-line** — with search hits, `F3` / `Shift+F3` step through them with
+  wrap-around (the status bar shows match k / N and the view scrolls to the row and hit column);
+  `Ctrl+G` or clicking the status-bar line number opens a jump-to-line box (`Enter` jumps, `Esc` cancels)
 - **English / 简体中文 UI** — switches instantly, follows the system language by default, and
   takes community translations from a `locales/` folder next to the exe (no rebuild)
 - **bundled Noto Sans Mono CJK SC** (OFL 1.1): Latin, Cyrillic, Chinese, Japanese and Korean
@@ -104,15 +107,24 @@ becomes `[!!key!!]`, so anything that still reads like English is missing from t
 | main area | line numbers (fixed while the content scrolls sideways) + virtual scroll; level colours; timestamps grey; JSON keys/strings/numbers coloured; ERROR rows have a dark red background and a red bar on the left; horizontal scroll bar at the bottom |
 | right sidebar · map | a vertical density strip of the whole file (ERROR/WARN/INFO colours), a click or drag jumps to that line, the visible range is outlined; the level counts underneath toggle the same filter as the top bar; a narrow window (< 900 px) starts with the sidebar collapsed, and it is persisted with its tab and width |
 | right sidebar · detail | clicking any row shows the full line (wrapped, selectable, copyable) with `copy` / `close`; a valid JSON line also lists its fields (`key / value`, nested values as compact JSON, each field copyable in full); `Esc` closes it, clicking the same row toggles |
-| status bar | current line / visible rows · encoding + `auto-detected`/`manual` · index progress or index time · match count + scan time · working set / private memory |
+| go-to-line box | `Ctrl+G` or click the line number in the status bar; type a line in 1..=total lines, `Enter` jumps and selects it, `Esc` cancels; numbers past the end clamp to the last line, while 0, negative and non-numeric input keeps the box open with a hint |
+| status bar | current line (click to jump to a line) / visible rows · encoding + `auto-detected`/`manual` · index progress or index time · match count + current match k / N + scan time · working set / private memory |
 
-Shortcuts: `Ctrl+O` open · `Ctrl+F` focus search · `Ctrl+R` reload rules · `Ctrl+]` toggle the right sidebar · `Esc` close detail / clear search.
+Shortcuts: `Ctrl+O` open · `Ctrl+F` focus search · `F3` next match · `Shift+F3` previous match · `Ctrl+G` go to line · `Ctrl+R` reload rules · `Ctrl+]` toggle the right sidebar · `Esc` close detail / clear search.
 `↑/↓` and `PageUp/PageDown` scroll vertically; `←/→`, `Home/End` and `Shift+wheel` scroll sideways (the line-number gutter stays put).
 
 Typing in the search box triggers a debounce-free scan of the whole file; while it runs the
 status bar shows progress and the result replaces the previous one (the previous scan is
 cancelled). With **only matches** off, matching lines stay where they are and the hits are
 highlighted in place.
+
+When the search has hits, `F3` / `Shift+F3` step forward / backward through the matching lines
+with wrap-around, select the hit row, scroll it into view and scroll sideways to the hit column;
+the status bar shows `match k / N`. Changing the search or a truncated/rotated file resets the
+hit position; pressing `F3` with no query, no matches or while scanning only shows a notice.
+`Ctrl+G` (or click the status bar line number) opens a go-to-line box: line numbers are 1-based,
+`Enter` jumps to and selects the line; numbers past the end clamp to the last line, while 0,
+negative and non-numeric input keeps the box open with a hint; `Esc` only closes the box.
 
 ## Configuration
 
