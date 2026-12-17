@@ -178,13 +178,22 @@ mod tests {
 
     #[test]
     fn classifies_common_formats() {
-        assert_eq!(classify(b"2024-05-12T08:31:07Z ERROR db - boom"), Level::Error);
-        assert_eq!(classify(b"2024-05-12T08:31:07Z  WARN db - slow"), Level::Warn);
+        assert_eq!(
+            classify(b"2024-05-12T08:31:07Z ERROR db - boom"),
+            Level::Error
+        );
+        assert_eq!(
+            classify(b"2024-05-12T08:31:07Z  WARN db - slow"),
+            Level::Warn
+        );
         assert_eq!(classify(b"2024-05-12T08:31:07Z  INFO db - ok"), Level::Info);
         assert_eq!(classify(b"[12:00:00] [DEBUG] x"), Level::Debug);
         assert_eq!(classify(b"TRACE fine"), Level::Trace);
         assert_eq!(classify(b"FATAL: nope"), Level::Error);
-        assert_eq!(classify(b"May 12 08:31:07 host prog[1]: notice"), Level::Info);
+        assert_eq!(
+            classify(b"May 12 08:31:07 host prog[1]: notice"),
+            Level::Info
+        );
         assert_eq!(classify(br#"{"level":"error","msg":"x"}"#), Level::Error);
         assert_eq!(classify(b"plain line"), Level::Unknown);
     }

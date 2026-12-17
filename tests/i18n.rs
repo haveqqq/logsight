@@ -120,13 +120,13 @@ fn placeholders_are_filled_in_every_language() {
     let locales = i18n::available_locales();
     for locale in &locales {
         i18n::set_language(locale);
-        let text = i18n::tr_args(
-            "status.matches",
-            &[("count", "1234"), ("ms", "56")],
-        );
+        let text = i18n::tr_args("status.matches", &[("count", "1234"), ("ms", "56")]);
         assert!(text.contains("1234"), "{locale}: {text}");
         assert!(text.contains("56"), "{locale}: {text}");
-        assert!(!text.contains('{'), "{locale}: unfilled placeholder in {text}");
+        assert!(
+            !text.contains('{'),
+            "{locale}: unfilled placeholder in {text}"
+        );
     }
     i18n::set_language(i18n::EN);
 }
@@ -144,7 +144,9 @@ fn unknown_keys_never_panic() {
 #[test]
 fn runtime_override_falls_back_to_english() {
     let _g = LOCK.lock().unwrap();
-    let dir = std::env::temp_dir().join("logsight-tests").join("locales-xx");
+    let dir = std::env::temp_dir()
+        .join("logsight-tests")
+        .join("locales-xx");
     std::fs::create_dir_all(&dir).unwrap();
     write(&dir, "xx.yml", "_version: 1\nui.open: \"Öffnen\"\n");
     write(&dir, "en.yml", "_version: 1\nui.open: \"Open\"\n");

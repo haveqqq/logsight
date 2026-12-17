@@ -264,14 +264,20 @@ fn run_bench(path: &PathBuf) -> Result<(), String> {
     println!("  encoding        {}", src.enc.name());
     println!("  lines           {lines}");
     println!("  open (mmap)     {open_ms:.1} ms");
-    println!("  index complete  {index_ms:.1} ms  ({blocks} block offsets, {:.2} MB)", blocks as f64 * 8.0 / (1024.0 * 1024.0));
+    println!(
+        "  index complete  {index_ms:.1} ms  ({blocks} block offsets, {:.2} MB)",
+        blocks as f64 * 8.0 / (1024.0 * 1024.0)
+    );
     println!(
         "  density map     {} blocks x 3 B = {:.2} MB (map buckets are derived from this)",
         idx.block_levels.len(),
         idx.block_levels.len() as f64 * 3.0 / (1024.0 * 1024.0)
     );
     println!("  first screen    {first_ms:.1} ms  ({first_rows} rows decoded+highlighted+laid out, headless)");
-    println!("  index check     {blocks_checked} blocks x {} lines verified, {blocks_bad} mismatches", file::LINES_PER_BLOCK);
+    println!(
+        "  index check     {blocks_checked} blocks x {} lines verified, {blocks_bad} mismatches",
+        file::LINES_PER_BLOCK
+    );
     println!(
         "  literal search  {lit_ms:.1} ms  \"ERROR\" -> {} hits",
         lit_hits.map(|v| v.len()).unwrap_or(0)
@@ -280,9 +286,19 @@ fn run_bench(path: &PathBuf) -> Result<(), String> {
         "  regex search    {re_ms:.1} ms  \"\\b(ERROR|WARN)\\b\" -> {} hits",
         re_hits.map(|v| v.len()).unwrap_or(0)
     );
-    let ws = |v: Option<f64>| v.map(|m| format!("{m:.1} MB")).unwrap_or_else(|| "n/a".into());
-    println!("  working set     {} after index, {} peak (includes mmap'd file pages)", ws(ws_after_index), ws(peak));
-    println!("  private commit  {} peak (the app's own allocations)", ws(private_peak));
+    let ws = |v: Option<f64>| {
+        v.map(|m| format!("{m:.1} MB"))
+            .unwrap_or_else(|| "n/a".into())
+    };
+    println!(
+        "  working set     {} after index, {} peak (includes mmap'd file pages)",
+        ws(ws_after_index),
+        ws(peak)
+    );
+    println!(
+        "  private commit  {} peak (the app's own allocations)",
+        ws(private_peak)
+    );
     Ok(())
 }
 
@@ -815,7 +831,10 @@ impl App {
         let font = egui::FontId::monospace(fonts::LOG_FONT_SIZE);
         // Derived from the face's metrics, so it follows the font size.
         let row_height = cc.egui_ctx.fonts_mut(|f| f.row_height(&font)).round() + 3.0;
-        let char_w = cc.egui_ctx.fonts_mut(|f| f.glyph_width(&font, '0')).max(1.0);
+        let char_w = cc
+            .egui_ctx
+            .fonts_mut(|f| f.glyph_width(&font, '0'))
+            .max(1.0);
         // The window size is not known yet; `INFINITY` means "wide", so the
         // sidebar opens unless it was explicitly closed, and the first frame
         // re-decides with the real width (a narrow window starts collapsed).
@@ -909,7 +928,9 @@ impl App {
     /// exactly the interactive path: scroll offset -> new visible range ->
     /// decode + highlight + layout of the newly revealed rows.
     fn step_scroll_bench(&mut self, ctx: &egui::Context) {
-        let Some(b) = &mut self.scroll_bench else { return };
+        let Some(b) = &mut self.scroll_bench else {
+            return;
+        };
         b.frame += 1;
         if b.frame > b.warmup {
             b.dts.push(ctx.input(|i| i.unstable_dt));
@@ -1398,7 +1419,11 @@ impl App {
     }
 
     fn query(&self) -> Query {
-        Query::new(self.ui.search.clone(), self.ui.regex, self.ui.case_sensitive)
+        Query::new(
+            self.ui.search.clone(),
+            self.ui.regex,
+            self.ui.case_sensitive,
+        )
     }
 
     fn level_filtered(&self) -> bool {
@@ -1571,13 +1596,16 @@ impl App {
                     }
                     None => {
                         ui.label(
-                            egui::RichText::new(i18n::tr("ui.no_file"))
-                                .color(palette::GUTTER),
+                            egui::RichText::new(i18n::tr("ui.no_file")).color(palette::GUTTER),
                         );
                     }
                 }
                 ui.separator();
-                let prev = (self.ui.search.clone(), self.ui.case_sensitive, self.ui.regex);
+                let prev = (
+                    self.ui.search.clone(),
+                    self.ui.case_sensitive,
+                    self.ui.regex,
+                );
                 let resp = ui.add_sized(
                     [280.0, 22.0],
                     egui::TextEdit::singleline(&mut self.ui.search)
@@ -1626,7 +1654,11 @@ impl App {
                 {
                     self.toggle_sidebar();
                 }
-                let now = (self.ui.search.clone(), self.ui.case_sensitive, self.ui.regex);
+                let now = (
+                    self.ui.search.clone(),
+                    self.ui.case_sensitive,
+                    self.ui.regex,
+                );
                 if now != prev {
                     self.dirty = true;
                 }
@@ -1727,16 +1759,14 @@ impl App {
                 for l in levels::ALL {
                     let i = l.idx();
                     let n = self.counts.get(l);
-                    let text = egui::RichText::new(format!("{} {n}", l.label()))
-                        .color(if self.level_filter[i] {
+                    let text = egui::RichText::new(format!("{} {n}", l.label())).color(
+                        if self.level_filter[i] {
                             palette::level(l)
                         } else {
                             palette::GUTTER
-                        });
-                    if ui
-                        .selectable_label(self.level_filter[i], text)
-                        .clicked()
-                    {
+                        },
+                    );
+                    if ui.selectable_label(self.level_filter[i], text).clicked() {
                         self.level_filter[i] = !self.level_filter[i];
                         self.dirty = true;
                     }
@@ -1873,10 +1903,7 @@ impl App {
                     .rss_mb
                     .map(|m| format!("{m:.0} MB"))
                     .unwrap_or_else(|| na.clone());
-                let private = self
-                    .private_mb
-                    .map(|m| format!("{m:.0} MB"))
-                    .unwrap_or(na);
+                let private = self.private_mb.map(|m| format!("{m:.0} MB")).unwrap_or(na);
                 ui.label(
                     egui::RichText::new(i18n::tr_args(
                         "status.mem",
@@ -2135,17 +2162,12 @@ impl App {
 
     fn body(&mut self, ui: &mut egui::Ui) {
         let subset = self.subset();
-        let rows = subset
-            .as_ref()
-            .map(|s| s.len())
-            .unwrap_or(self.total_lines);
+        let rows = subset.as_ref().map(|s| s.len()).unwrap_or(self.total_lines);
         let row_h = self.row_height;
         let stick = self.follow && self.follow_state.pinned();
         // A click on the "N new lines" button (or follow being turned on) asks
         // for exactly one jump to the very bottom.
-        let jump = self.follow
-            && self.scroll_offset.is_none()
-            && self.follow_state.take_resume();
+        let jump = self.follow && self.scroll_offset.is_none() && self.follow_state.take_resume();
         egui::CentralPanel::default()
             .frame(egui::Frame {
                 fill: palette::BG,
@@ -2219,49 +2241,49 @@ impl App {
                     area = area.horizontal_scroll_offset(x);
                 }
                 let out = area.show_rows(ui, row_h, rows, |ui, range| {
-                        // Content wider than the viewport is what makes egui
-                        // show the horizontal scroll bar and clamp the offset.
-                        ui.set_min_width(content_w);
-                        let first = range.start;
-                        let end = range.end;
-                        for row in range {
-                            let line = match &subset {
-                                Some(s) => match s.get(row) {
-                                    Some(l) => *l,
-                                    None => continue,
-                                },
-                                None => row,
-                            };
-                            self.paint_row(ui, line, gutter_left, gutter_w);
-                        }
-                        let top_line = subset
-                            .as_ref()
-                            .and_then(|s| s.get(first).copied())
-                            .unwrap_or(first);
-                        if self.follow {
-                            // follow-tail leaves `current_line` alone
-                        } else if let Some(anchor) = self.anchor_line {
-                            // A jumped-to line stays current while it is visible
-                            // (even when the scroll clamps it off the top edge).
-                            let visible = match &subset {
-                                Some(s) => s
-                                    .binary_search(&anchor)
-                                    .is_ok_and(|row| row >= first && row < end),
-                                None => anchor >= first && anchor < end,
-                            };
-                            if visible {
-                                self.current_line = anchor;
-                            } else {
-                                self.anchor_line = None;
-                                self.current_line = top_line;
-                            }
-                        } else if self.current_line != top_line {
-                            // status bar tracks the topmost visible row
+                    // Content wider than the viewport is what makes egui
+                    // show the horizontal scroll bar and clamp the offset.
+                    ui.set_min_width(content_w);
+                    let first = range.start;
+                    let end = range.end;
+                    for row in range {
+                        let line = match &subset {
+                            Some(s) => match s.get(row) {
+                                Some(l) => *l,
+                                None => continue,
+                            },
+                            None => row,
+                        };
+                        self.paint_row(ui, line, gutter_left, gutter_w);
+                    }
+                    let top_line = subset
+                        .as_ref()
+                        .and_then(|s| s.get(first).copied())
+                        .unwrap_or(first);
+                    if self.follow {
+                        // follow-tail leaves `current_line` alone
+                    } else if let Some(anchor) = self.anchor_line {
+                        // A jumped-to line stays current while it is visible
+                        // (even when the scroll clamps it off the top edge).
+                        let visible = match &subset {
+                            Some(s) => s
+                                .binary_search(&anchor)
+                                .is_ok_and(|row| row >= first && row < end),
+                            None => anchor >= first && anchor < end,
+                        };
+                        if visible {
+                            self.current_line = anchor;
+                        } else {
+                            self.anchor_line = None;
                             self.current_line = top_line;
                         }
-                        // The map marks this row whether following or not.
-                        self.view_top_line = top_line;
-                    });
+                    } else if self.current_line != top_line {
+                        // status bar tracks the topmost visible row
+                        self.current_line = top_line;
+                    }
+                    // The map marks this row whether following or not.
+                    self.view_top_line = top_line;
+                });
                 self.view_rows = (out.inner_rect.height() / row_h).ceil() as usize;
                 // Remember the geometry; the offset is whatever egui ended up
                 // with after wheel, scrollbar drag and the exact clamp.
@@ -2274,7 +2296,8 @@ impl App {
                 );
                 if self.follow {
                     let max_offset = (out.content_size.y - out.inner_rect.height()).max(0.0);
-                    self.follow_state.on_scroll(out.state.clamped_offset().y, max_offset, row_h);
+                    self.follow_state
+                        .on_scroll(out.state.clamped_offset().y, max_offset, row_h);
                     if self.follow_state.button_visible() {
                         self.new_lines_button(ui);
                     }
@@ -2323,11 +2346,7 @@ impl App {
             target = Some(self.hscroll_max());
         }
         if let Some(x) = target {
-            self.h_target = Some(render::clamp_h_offset(
-                x,
-                self.content_w,
-                self.viewport_w,
-            ));
+            self.h_target = Some(render::clamp_h_offset(x, self.content_w, self.viewport_w));
         }
     }
 
@@ -2436,11 +2455,8 @@ impl App {
         // `rect.left()` already carries the scroll offset (egui shifts the
         // content ui), so this is the plain `x - h_offset` placement.
         let content_left = rect.left() + gutter_w;
-        ui.painter().galley(
-            egui::pos2(content_left, rect.top()),
-            galley,
-            palette::TEXT,
-        );
+        ui.painter()
+            .galley(egui::pos2(content_left, rect.top()), galley, palette::TEXT);
 
         // Fixed gutter, painted last so content sliding underneath is hidden.
         let gutter = egui::Rect::from_min_max(
@@ -2908,10 +2924,7 @@ impl App {
                 .max(y0 + 3.0)
                 .min(rect.bottom() - 1.0);
             painter.rect_stroke(
-                egui::Rect::from_min_max(
-                    egui::pos2(rect.left(), y0),
-                    egui::pos2(rect.right(), y1),
-                ),
+                egui::Rect::from_min_max(egui::pos2(rect.left(), y0), egui::pos2(rect.right(), y1)),
                 0.0,
                 egui::Stroke::new(1.0, palette::TEXT),
                 egui::StrokeKind::Inside,
@@ -3060,10 +3073,7 @@ impl App {
                     drop::Kind::Directory => "notice.drop_folder",
                     drop::Kind::File | drop::Kind::Other => "notice.drop_missing",
                 };
-                self.notice = Some(i18n::tr_args(
-                    key,
-                    &[("path", &path.display().to_string())],
-                ));
+                self.notice = Some(i18n::tr_args(key, &[("path", &path.display().to_string())]));
                 self.notice_err = true;
             }
         }
@@ -3136,7 +3146,8 @@ impl App {
         if reload {
             self.reload_rules();
         }
-        let sidebar = ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::CloseBracket));
+        let sidebar =
+            ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::CloseBracket));
         if sidebar {
             self.toggle_sidebar();
         }
@@ -3374,10 +3385,8 @@ impl eframe::App for App {
             self.first_frame_ms = Some(ms);
             // Now the window width is known: a narrow window starts collapsed
             // unless the user saved an explicit preference.
-            self.sidebar.open = sidebar::open_by_default(
-                ctx.viewport_rect().width(),
-                self.sidebar_saved_open,
-            );
+            self.sidebar.open =
+                sidebar::open_by_default(ctx.viewport_rect().width(), self.sidebar_saved_open);
             if self.bench_window {
                 println!("FIRST_FRAME_MS={ms:.1}");
                 use std::io::Write;

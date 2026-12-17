@@ -96,7 +96,11 @@ fn gbk_is_detected_and_decoded() {
     bytes.push(b'\n');
 
     let (src, idx, path) = load(&bytes, "gbk.log");
-    assert_eq!(src.enc, Encoding::Gbk, "invalid UTF-8 sample must fall back to GBK");
+    assert_eq!(
+        src.enc,
+        Encoding::Gbk,
+        "invalid UTF-8 sample must fall back to GBK"
+    );
     assert_eq!(idx.total_lines, 2);
     let lines = all_lines(&src, &idx);
     assert_eq!(lines[0], "2024-05-12 INFO 中文日志 测试");

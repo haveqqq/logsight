@@ -136,16 +136,24 @@ impl Encoding {
             Encoding::Utf8 => String::from_utf8_lossy(bytes),
             Encoding::Utf16Le => {
                 let end = bytes.len() & !1;
-                encoding_rs::UTF_16LE.decode_without_bom_handling(&bytes[..end]).0
+                encoding_rs::UTF_16LE
+                    .decode_without_bom_handling(&bytes[..end])
+                    .0
             }
             Encoding::Utf16Be => {
                 let end = bytes.len() & !1;
-                encoding_rs::UTF_16BE.decode_without_bom_handling(&bytes[..end]).0
+                encoding_rs::UTF_16BE
+                    .decode_without_bom_handling(&bytes[..end])
+                    .0
             }
             Encoding::Gbk => encoding_rs::GBK.decode_without_bom_handling(bytes).0,
             Encoding::Big5 => encoding_rs::BIG5.decode_without_bom_handling(bytes).0,
             Encoding::ShiftJis => encoding_rs::SHIFT_JIS.decode_without_bom_handling(bytes).0,
-            Encoding::Windows1252 => encoding_rs::WINDOWS_1252.decode_without_bom_handling(bytes).0,
+            Encoding::Windows1252 => {
+                encoding_rs::WINDOWS_1252
+                    .decode_without_bom_handling(bytes)
+                    .0
+            }
             Encoding::Other(e) => e.decode_without_bom_handling(bytes).0,
         };
         match s.strip_prefix('\u{feff}') {
@@ -268,8 +276,7 @@ fn utf16_from_nul_density(sample: &[u8]) -> Option<Encoding> {
 
 /// Statistical guess for single-byte / legacy CJK text.
 fn guess(sample: &[u8]) -> Option<Encoding> {
-    let mut detector =
-        chardetng::EncodingDetector::new(chardetng::Iso2022JpDetection::Allow);
+    let mut detector = chardetng::EncodingDetector::new(chardetng::Iso2022JpDetection::Allow);
     detector.feed(sample, true);
     let enc = detector.guess(None, chardetng::Utf8Detection::Allow);
     Some(if enc == encoding_rs::UTF_8 {
@@ -484,7 +491,12 @@ pub struct Indexer {
 }
 
 impl Indexer {
-    pub fn spawn(index: Arc<Mutex<LineIndex>>, data: Arc<Mapped>, len: u64, enc: Encoding) -> Indexer {
+    pub fn spawn(
+        index: Arc<Mutex<LineIndex>>,
+        data: Arc<Mapped>,
+        len: u64,
+        enc: Encoding,
+    ) -> Indexer {
         let shared = Arc::new(Mutex::new((data, len)));
         let target = Arc::new(AtomicU64::new(len));
         let gen = Arc::new(AtomicU64::new(0));
@@ -573,7 +585,9 @@ fn index_loop(
         }
         prev_data = Some(data_arc.clone());
 
-        let end = len.min(target.load(Ordering::Relaxed)).min(data_arc.len() as u64);
+        let end = len
+            .min(target.load(Ordering::Relaxed))
+            .min(data_arc.len() as u64);
         let scanned = index.lock().unwrap().scanned;
         if scanned >= end {
             index.lock().unwrap().done = true;
@@ -627,7 +641,6 @@ pub fn rollback_partial(data: &[u8], idx: &mut LineIndex, _enc: Encoding) {
     idx.total_lines = last;
     idx.scanned = start as u64;
 }
-
 
 /// Index `data[start..end)`, appending to `idx`. Publishes progress every
 /// [`PUBLISH_BYTES`] and checks `stop` at the same points.
@@ -743,7 +756,12 @@ pub fn index_range(
 }
 
 /// Byte range of `line` without its terminator (and without a trailing `\r`).
-pub fn line_range(data: &[u8], idx: &LineIndex, enc: Encoding, line: usize) -> Option<(usize, usize)> {
+pub fn line_range(
+    data: &[u8],
+    idx: &LineIndex,
+    enc: Encoding,
+    line: usize,
+) -> Option<(usize, usize)> {
     if line >= idx.total_lines {
         return None;
     }
@@ -807,7 +825,11 @@ mod tests {
         // write to a temp file so we exercise the real mmap path
         let dir = std::env::temp_dir().join("logsight-tests");
         std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join(format!("idx-{}-{:?}.log", std::process::id(), std::thread::current().id()));
+        let path = dir.join(format!(
+            "idx-{}-{:?}.log",
+            std::process::id(),
+            std::thread::current().id()
+        ));
         std::fs::write(&path, bytes).unwrap();
         let src = Source::open(&path).unwrap();
         let m = Mutex::new(LineIndex::new());
@@ -903,7 +925,10 @@ mod tests {
         // still has mapped.
         {
             use std::io::Write;
-            let mut f = std::fs::OpenOptions::new().append(true).open(&path).unwrap();
+            let mut f = std::fs::OpenOptions::new()
+                .append(true)
+                .open(&path)
+                .unwrap();
             f.write_all(b"o\nthree\n").unwrap();
         }
         assert_eq!(src.refresh().unwrap(), Refresh::Grew);

@@ -75,11 +75,7 @@ fn hex(s: &str) -> Option<Color32> {
     let s = s.trim().trim_start_matches('#');
     let v = u32::from_str_radix(s, 16).ok()?;
     match s.len() {
-        6 => Some(Color32::from_rgb(
-            (v >> 16) as u8,
-            (v >> 8) as u8,
-            v as u8,
-        )),
+        6 => Some(Color32::from_rgb((v >> 16) as u8, (v >> 8) as u8, v as u8)),
         3 => Some(Color32::from_rgb(
             ((v >> 8) & 0xF) as u8 * 17,
             ((v >> 4) & 0xF) as u8 * 17,
@@ -127,7 +123,12 @@ fn builtin_rules() -> Vec<Rule> {
             false,
         ),
         // levels
-        r("level-error", r"\b(?:ERROR|FATAL|CRITICAL|SEVERE|EMERG|ALERT)\b", "#ff6b81", true),
+        r(
+            "level-error",
+            r"\b(?:ERROR|FATAL|CRITICAL|SEVERE|EMERG|ALERT)\b",
+            "#ff6b81",
+            true,
+        ),
         r("level-warn", r"\b(?:WARN|WARNING)\b", "#ffd166", true),
         r("level-info", r"\b(?:INFO|NOTICE)\b", "#56b6c2", false),
         r("level-debug", r"\bDEBUG\b", "#6b7a8f", false),
@@ -135,19 +136,49 @@ fn builtin_rules() -> Vec<Rule> {
         // JSON
         r("json-key", r#""(?:[^"\\]|\\.)*"\s*:"#, "#7fd1ff", false),
         r("json-string", r#""(?:[^"\\]|\\.)*""#, "#98c379", false),
-        r("number", r"\b-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?\b", "#d19a66", false),
+        r(
+            "number",
+            r"\b-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?\b",
+            "#d19a66",
+            false,
+        ),
         r(
             "uuid",
             r"\b[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\b",
             "#c678dd",
             false,
         ),
-        r("ip", r"\b\d{1,3}(?:\.\d{1,3}){3}(?::\d{1,5})?\b", "#4ec9b0", false),
+        r(
+            "ip",
+            r"\b\d{1,3}(?:\.\d{1,3}){3}(?::\d{1,5})?\b",
+            "#4ec9b0",
+            false,
+        ),
         // java / python / syslog-ish structure
-        r("java-thread", r"\[(?:main|Thread-\d+|[a-z]+-nio[^\]\s]*|pool-\d+-thread-\d+|[A-Za-z0-9_.-]+-exec-\d+)\]", "#8ab4f8", false),
-        r("java-logger", r"\b(?:[a-z][\w]*\.){2,}[A-Z][\w$]*\b", "#a9b7c6", false),
-        r("python-frame", r#"File "[^"]+", line \d+"#, "#8ab4f8", false),
-        r("exception", r"\b(?:Exception|Error|panic|panicked)\b", "#ff6b81", false),
+        r(
+            "java-thread",
+            r"\[(?:main|Thread-\d+|[a-z]+-nio[^\]\s]*|pool-\d+-thread-\d+|[A-Za-z0-9_.-]+-exec-\d+)\]",
+            "#8ab4f8",
+            false,
+        ),
+        r(
+            "java-logger",
+            r"\b(?:[a-z][\w]*\.){2,}[A-Z][\w$]*\b",
+            "#a9b7c6",
+            false,
+        ),
+        r(
+            "python-frame",
+            r#"File "[^"]+", line \d+"#,
+            "#8ab4f8",
+            false,
+        ),
+        r(
+            "exception",
+            r"\b(?:Exception|Error|panic|panicked)\b",
+            "#ff6b81",
+            false,
+        ),
         r("single-quoted", r"'[^']{1,200}'", "#98c379", false),
     ]
 }
@@ -225,7 +256,8 @@ impl RuleSet {
     }
 
     pub fn style_of(&self, rule: Option<u16>) -> Option<&Rule> {
-        rule.and_then(|i| self.rules.get(i as usize)).map(|c| &c.rule)
+        rule.and_then(|i| self.rules.get(i as usize))
+            .map(|c| &c.rule)
     }
 
     /// Non-overlapping styled runs for one line of text (byte ranges).
@@ -317,10 +349,18 @@ mod tests {
             .iter()
             .filter_map(|r| r.rule.map(|i| (i as usize, &text[r.start..r.end])))
             .collect();
-        assert!(styled.iter().any(|(i, s)| rs.rules[*i].rule.name == "timestamp-iso" && *s == "2024-05-12T08:31:07Z"));
-        assert!(styled.iter().any(|(i, s)| rs.rules[*i].rule.name == "level-error" && *s == "ERROR"));
-        assert!(styled.iter().any(|(i, _)| rs.rules[*i].rule.name == "json-key"));
-        assert!(styled.iter().any(|(i, s)| rs.rules[*i].rule.name == "number" && *s == "42"));
+        assert!(styled.iter().any(
+            |(i, s)| rs.rules[*i].rule.name == "timestamp-iso" && *s == "2024-05-12T08:31:07Z"
+        ));
+        assert!(styled
+            .iter()
+            .any(|(i, s)| rs.rules[*i].rule.name == "level-error" && *s == "ERROR"));
+        assert!(styled
+            .iter()
+            .any(|(i, _)| rs.rules[*i].rule.name == "json-key"));
+        assert!(styled
+            .iter()
+            .any(|(i, s)| rs.rules[*i].rule.name == "number" && *s == "42"));
     }
 
     #[test]

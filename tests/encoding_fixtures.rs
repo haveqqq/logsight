@@ -50,7 +50,8 @@ fn utf16(text: &str, big_endian: bool, bom: bool) -> Vec<u8> {
     out
 }
 
-const CJK_LOG: &str = "2024-05-12 INFO 启动完成，服务开始监听\n2024-05-12 ERROR 数据库连接失败：连接被重置\n";
+const CJK_LOG: &str =
+    "2024-05-12 INFO 启动完成，服务开始监听\n2024-05-12 ERROR 数据库连接失败：连接被重置\n";
 
 // ------------------------------------------------------------------ UTF-8
 
@@ -71,7 +72,10 @@ fn utf8_with_bom() {
     bytes.extend_from_slice(CJK_LOG.as_bytes());
     let (src, idx, path) = open(&bytes, "fx-u8bom.log");
     assert_eq!(src.enc, Encoding::Utf8);
-    assert_eq!(lines(&src, &idx)[0], "2024-05-12 INFO 启动完成，服务开始监听");
+    assert_eq!(
+        lines(&src, &idx)[0],
+        "2024-05-12 INFO 启动完成，服务开始监听"
+    );
     drop(src);
     let _ = std::fs::remove_file(path);
 }
@@ -95,7 +99,10 @@ fn utf16le_with_bom() {
     let (src, idx, path) = open(&bytes, "fx-u16le.log");
     assert_eq!(src.enc, Encoding::Utf16Le);
     assert_eq!(lines(&src, &idx).len(), 2);
-    assert_eq!(lines(&src, &idx)[1], "2024-05-12 ERROR 数据库连接失败：连接被重置");
+    assert_eq!(
+        lines(&src, &idx)[1],
+        "2024-05-12 ERROR 数据库连接失败：连接被重置"
+    );
     drop(src);
     let _ = std::fs::remove_file(path);
 }
@@ -105,7 +112,10 @@ fn utf16be_with_bom() {
     let bytes = utf16(CJK_LOG, true, true);
     let (src, idx, path) = open(&bytes, "fx-u16be.log");
     assert_eq!(src.enc, Encoding::Utf16Be);
-    assert_eq!(lines(&src, &idx)[0], "2024-05-12 INFO 启动完成，服务开始监听");
+    assert_eq!(
+        lines(&src, &idx)[0],
+        "2024-05-12 INFO 启动完成，服务开始监听"
+    );
     drop(src);
     let _ = std::fs::remove_file(path);
 }
@@ -226,7 +236,9 @@ fn invalid_bytes_become_replacement_characters() {
     // become U+FFFD without dropping the line.
     let mut bytes = Vec::new();
     bytes.extend_from_slice(CJK_LOG.as_bytes());
-    bytes.extend_from_slice(b"2024-05-12 WARN \xff\xfe \x80\x80 damaged record \xe4\xb8 aded tail\n");
+    bytes.extend_from_slice(
+        b"2024-05-12 WARN \xff\xfe \x80\x80 damaged record \xe4\xb8 aded tail\n",
+    );
     bytes.extend_from_slice(CJK_LOG.as_bytes());
     let (src, idx, path) = open(&bytes, "fx-invalid.log");
     assert_eq!(src.enc, Encoding::Utf8, "a mostly-UTF-8 sample stays UTF-8");

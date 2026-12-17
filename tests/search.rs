@@ -33,7 +33,10 @@ fn literal_case_insensitive() {
 #[test]
 fn regex_search() {
     assert_eq!(find(Query::new(r"ERROR.*failed", true, true)), vec![3]);
-    assert_eq!(find(Query::new(r"(?i)error|warn", true, true)), vec![1, 2, 3]);
+    assert_eq!(
+        find(Query::new(r"(?i)error|warn", true, true)),
+        vec![1, 2, 3]
+    );
     assert_eq!(find(Query::new(r"^\d{4}-\d{2}-\d{2}", true, true)).len(), 5);
     assert_eq!(find(Query::new(r"T\d{2}:\d{2}:\d{2}", true, true)).len(), 5);
 }

@@ -92,7 +92,9 @@ impl Matcher {
         let mut out = Vec::new();
         let mut at = 0usize;
         while out.len() < limit {
-            let Some(p) = self.find_at(hay, at) else { break };
+            let Some(p) = self.find_at(hay, at) else {
+                break;
+            };
             let (s, e) = match self {
                 Matcher::Regex(re) => {
                     let m = re.find_at(hay, p);

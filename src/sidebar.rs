@@ -76,7 +76,12 @@ impl State {
 
     /// Restore from settings; a window too narrow to hold a column starts
     /// collapsed unless the user explicitly left it open.
-    pub fn restore(saved_open: Option<bool>, saved_tab: Option<Tab>, width: f32, window_w: f32) -> State {
+    pub fn restore(
+        saved_open: Option<bool>,
+        saved_tab: Option<Tab>,
+        width: f32,
+        window_w: f32,
+    ) -> State {
         State {
             open: open_by_default(window_w, saved_open),
             tab: saved_tab.unwrap_or_default(),
@@ -356,7 +361,11 @@ mod tests {
         assert_eq!(row_of_line(&subset, 5), 1);
         assert_eq!(row_of_line(&subset, 9), 2);
         assert_eq!(row_of_line(&subset, 0), 0, "before the first row");
-        assert_eq!(row_of_line(&subset, 6), 2, "hidden line -> the next visible row");
+        assert_eq!(
+            row_of_line(&subset, 6),
+            2,
+            "hidden line -> the next visible row"
+        );
         assert_eq!(row_of_line(&subset, 3), 1);
         assert_eq!(row_of_line(&subset, 999), 2, "past the last row");
         assert_eq!(row_of_line(&[], 4), 0, "empty view has one row: zero");
@@ -365,7 +374,13 @@ mod tests {
     #[test]
     fn block_levels_count_each_level_separately() {
         let mut b = BlockLevels::default();
-        for l in [Level::Error, Level::Error, Level::Warn, Level::Info, Level::Debug] {
+        for l in [
+            Level::Error,
+            Level::Error,
+            Level::Warn,
+            Level::Info,
+            Level::Debug,
+        ] {
             b.add(l);
         }
         assert_eq!(b.get(Level::Error), 2);

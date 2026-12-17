@@ -147,14 +147,21 @@ mod tests {
 
     #[test]
     fn missing_file_means_auto() {
-        assert_eq!(load_language(Some(Path::new("no-such-file.toml"))), i18n::AUTO);
+        assert_eq!(
+            load_language(Some(Path::new("no-such-file.toml"))),
+            i18n::AUTO
+        );
         assert_eq!(load_language(None), i18n::AUTO);
     }
 
     #[test]
     fn reads_language_next_to_rules() {
         let p = tmp("cfg-read.toml");
-        std::fs::write(&p, "language = \"zh-CN\"\n\n[[rules]]\nname = \"x\"\npattern = \"y\"\n").unwrap();
+        std::fs::write(
+            &p,
+            "language = \"zh-CN\"\n\n[[rules]]\nname = \"x\"\npattern = \"y\"\n",
+        )
+        .unwrap();
         assert_eq!(load_language(Some(&p)), "zh-CN");
         let _ = std::fs::remove_file(&p);
     }

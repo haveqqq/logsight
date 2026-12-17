@@ -28,10 +28,16 @@ fn all_keywords() {
 #[test]
 fn realistic_formats() {
     let cases: &[(&str, Level)] = &[
-        ("May 12 08:31:07 host kernel: ERROR out of memory", Level::Error),
+        (
+            "May 12 08:31:07 host kernel: ERROR out of memory",
+            Level::Error,
+        ),
         ("12:00:00.123 [main] INFO  c.e.App - started", Level::Info),
         (r#"{"level":"warning","msg":"slow"}"#, Level::Warn),
-        (r#"{"time":"2024-05-12T00:00:00Z","lvl":"debug","m":"x"}"#, Level::Debug),
+        (
+            r#"{"time":"2024-05-12T00:00:00Z","lvl":"debug","m":"x"}"#,
+            Level::Debug,
+        ),
         ("java.lang.RuntimeException: FATAL, aborting", Level::Error),
         ("posix_spawn: info about child", Level::Info),
     ];
