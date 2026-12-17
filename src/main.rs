@@ -13,8 +13,11 @@ use std::time::{Duration, Instant};
 use clap::Parser;
 use eframe::egui;
 
+#[cfg(windows)]
+use logsight::assoc;
 use logsight::detail::{self, DetailState};
 use logsight::diff::{self, DiffDoc, RowKind};
+use logsight::drop;
 use logsight::file::{self, Encoding, Indexer, LineIndex, Refresh, Source};
 use logsight::follow::FollowState;
 use logsight::highlight::RuleSet;
@@ -792,6 +795,12 @@ struct App {
     rss_at: Instant,
     notice: Option<String>,
     notice_err: bool,
+    /// Drop feedback shown in the status bar ("one file at a time").
+    drop_notice: Option<String>,
+    /// Windows file association: `None` until the registry is read, then the
+    /// state the switch shows. Never persisted — the registry is the truth.
+    #[cfg_attr(not(windows), allow(dead_code))]
+    assoc_on: Option<bool>,
 }
 
 impl App {
@@ -880,6 +889,8 @@ impl App {
             rss_at: Instant::now(),
             notice: None,
             notice_err: false,
+            drop_notice: None,
+            assoc_on: None,
         }
     }
 
@@ -980,6 +991,7 @@ impl App {
 
     fn open(&mut self, path: PathBuf) {
         self.diff = None;
+        self.drop_notice = None;
         self.reset_single();
         self.src = None;
 
@@ -1027,6 +1039,7 @@ impl App {
     /// Replaces the single-file view (its indexer is dropped first).
     fn open_diff(&mut self, a_path: PathBuf, b_path: PathBuf) {
         self.diff = None;
+        self.drop_notice = None;
         self.reset_single();
         self.src = None;
         self.follow = false;
@@ -1645,8 +1658,57 @@ impl App {
                 if enc != self.enc_choice {
                     self.set_encoding(enc);
                 }
+                #[cfg(windows)]
+                {
+                    ui.separator();
+                    self.assoc_toggle(ui);
+                }
             });
         });
+    }
+
+    /// Windows only: one click writes (or removes) the current-user `.log`
+    /// association. The label follows the registry rather than a saved
+    /// setting, so a manually removed ProgID shows up as "off" too.
+    #[cfg(windows)]
+    fn assoc_toggle(&mut self, ui: &mut egui::Ui) {
+        let installed = *self.assoc_on.get_or_insert_with(assoc::installed);
+        let resp = ui
+            .selectable_label(installed, i18n::tr("ui.assoc"))
+            .on_hover_text(i18n::tr("ui.assoc_tip"));
+        if !resp.clicked() {
+            return;
+        }
+        let outcome = if installed {
+            assoc::uninstall().map(|left| {
+                if left.is_empty() {
+                    (i18n::tr("notice.assoc_off"), false)
+                } else {
+                    (
+                        i18n::tr_args("notice.assoc_left", &[("detail", &left.join(", "))]),
+                        true,
+                    )
+                }
+            })
+        } else {
+            match std::env::current_exe() {
+                Ok(exe) => assoc::install(&exe).map(|()| (i18n::tr("notice.assoc_on"), false)),
+                Err(e) => Err(format!("cannot locate this exe: {e}")),
+            }
+        };
+        match outcome {
+            Ok((message, err)) => {
+                self.notice = Some(message);
+                self.notice_err = err;
+            }
+            Err(e) => {
+                self.notice = Some(i18n::tr_args("notice.assoc_failed", &[("error", &e)]));
+                self.notice_err = true;
+            }
+        }
+        // Re-read instead of assuming: a partly applied change must not leave
+        // the switch claiming a state the registry does not have.
+        self.assoc_on = Some(assoc::installed());
     }
 
     fn filter_bar(&mut self, ui: &mut egui::Ui) {
@@ -1702,6 +1764,26 @@ impl App {
                     );
                 }
             });
+        });
+    }
+
+    /// Right end of a status bar: a live drop hint, otherwise the shortcut
+    /// cheat sheet. The hint replaces the cheat sheet rather than pushing the
+    /// status items off the bar.
+    fn status_hint(&self, ui: &mut egui::Ui, default_key: &str) {
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            match &self.drop_notice {
+                Some(text) => ui.label(
+                    egui::RichText::new(text)
+                        .color(egui::Color32::from_rgb(0xff, 0xd1, 0x66))
+                        .small(),
+                ),
+                None => ui.label(
+                    egui::RichText::new(i18n::tr(default_key))
+                        .color(palette::GUTTER)
+                        .small(),
+                ),
+            };
         });
     }
 
@@ -1803,13 +1885,7 @@ impl App {
                     .color(palette::GUTTER),
                 )
                 .on_hover_text(i18n::tr("status.mem_tip"));
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    ui.label(
-                        egui::RichText::new(i18n::tr("status.shortcuts"))
-                            .color(palette::GUTTER)
-                            .small(),
-                    );
-                });
+                self.status_hint(ui, "status.shortcuts");
             });
         });
     }
@@ -1962,13 +2038,7 @@ impl App {
                             .color(palette::GUTTER),
                     );
                 }
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    ui.label(
-                        egui::RichText::new(i18n::tr("diff.shortcuts"))
-                            .color(palette::GUTTER)
-                            .small(),
-                    );
-                });
+                self.status_hint(ui, "diff.shortcuts");
             });
         });
     }
@@ -2958,17 +3028,72 @@ impl App {
         }
     }
 
-    fn handle_input(&mut self, ctx: &egui::Context) {
-        let dropped: Vec<PathBuf> = ctx.input(|i| {
+    /// Dropped files go through the same [`App::open`] call as Ctrl+O, so the
+    /// encoding detection, indexer and error notice are identical. Everything
+    /// that is not a single file becomes one readable notice instead of a
+    /// failed mmap: a folder, a missing path, or several files at once.
+    fn handle_drop(&mut self, ctx: &egui::Context) {
+        let items: Vec<drop::Dropped> = ctx.input(|i| {
             i.raw
                 .dropped_files
                 .iter()
-                .map(|f| f.path().to_path_buf())
+                .map(|f| drop::Dropped::of(f.path()))
                 .collect()
         });
-        if let Some(p) = dropped.into_iter().next() {
-            self.open(p);
+        match drop::plan(&items) {
+            drop::Plan::Nothing => {}
+            drop::Plan::Open { path, more: 0 } => {
+                self.drop_notice = None;
+                self.open(path);
+            }
+            drop::Plan::Open { path, more } => {
+                let total = more + 1;
+                self.open(path);
+                self.drop_notice = Some(i18n::tr_args(
+                    "status.drop_one",
+                    &[("count", &total.to_string())],
+                ));
+            }
+            drop::Plan::NotFile { path, kind } => {
+                self.drop_notice = None;
+                let key = match kind {
+                    drop::Kind::Directory => "notice.drop_folder",
+                    drop::Kind::File | drop::Kind::Other => "notice.drop_missing",
+                };
+                self.notice = Some(i18n::tr_args(
+                    key,
+                    &[("path", &path.display().to_string())],
+                ));
+                self.notice_err = true;
+            }
         }
+    }
+
+    /// Visible feedback while a drag hovers the window. Platforms that report
+    /// hover (X11/Wayland, macOS) get "release to open" before the drop; on
+    /// Windows the WM_DROPFILES drop arrives at once, so this simply never
+    /// shows there.
+    fn drop_hover(&self, ctx: &egui::Context) {
+        if ctx.input(|i| i.raw.hovered_files.is_empty()) {
+            return;
+        }
+        let rect = ctx.viewport_rect();
+        let painter = ctx.layer_painter(egui::LayerId::new(
+            egui::Order::Foreground,
+            egui::Id::unique("drop_hover"),
+        ));
+        painter.rect_filled(rect, 0.0, egui::Color32::from_black_alpha(170));
+        painter.text(
+            rect.center(),
+            egui::Align2::CENTER_CENTER,
+            i18n::tr("body.release_to_open"),
+            egui::FontId::proportional(24.0),
+            palette::TEXT,
+        );
+    }
+
+    fn handle_input(&mut self, ctx: &egui::Context) {
+        self.handle_drop(ctx);
         let open = ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::O));
         if open {
             if let Some(p) = rfd::FileDialog::new()
@@ -3299,5 +3424,6 @@ impl eframe::App for App {
             self.body(ui);
         }
         self.goto_window(&ctx);
+        self.drop_hover(&ctx);
     }
 }

@@ -46,6 +46,8 @@ viewer, not an editor.
 - encoding detection with a manual override: UTF-8, UTF-16LE/BE, GBK, Big5, Shift_JIS,
   Windows-1252; invalid bytes become `U+FFFD` instead of dropping a line
 
+- **Drag-and-drop open + .log association (Windows)** — drop a log onto the window and it opens through the same path as `Ctrl+O`; a multi-file drop opens only the first with a status-bar hint, and a folder gets a clear notice; on Windows the top bar has an "associate .log files (this user)" switch that writes `HKCU\Software\Classes` once and undoes it on the next click (user scope only, current default handler untouched)
+
 ## Screenshots
 
 Real screenshots of the release build on a demo log (INFO/WARN/ERROR/DEBUG, JSONL, and one 6 KB line):
@@ -56,7 +58,14 @@ Real screenshots of the release build on a demo log (INFO/WARN/ERROR/DEBUG, JSON
 | Level colours, filter bar, right sidebar on the density map | A clicked 6 KB line, full text in the sidebar's detail tab |
 
 Chinese UI, the follow-tail “N new lines” button, and a JSONL line with its fields: [main-zh.png](docs/screenshots/main-zh.png),
+Chinese UI, the follow-tail “N new lines” button, and a JSONL line with its fields: [main-zh.png](docs/screenshots/main-zh.png),
 [follow-zh.png](docs/screenshots/follow-zh.png), [detail-json-zh.png](docs/screenshots/detail-json-zh.png).
+
+Drag-and-drop open and the Windows association (this user only): dropping a `.log` opens it through the same path as `Ctrl+O`; the top-bar ".log association" switch writes `HKCU\Software\Classes` once and removes it on the next click (state after the undo: [assoc-off-zh.png](docs/screenshots/assoc-off-zh.png)).
+
+| Association written | A dropped .log file opened |
+|---|---|
+| ![Association switch](docs/screenshots/assoc-on-zh.png) | ![Opened by dropping](docs/screenshots/drop-open-zh.png) |
 
 ## Build
 
@@ -85,7 +94,9 @@ logsight --bench-window big.log        # measure real cold start, print, exit
 logsight --bench-scroll big.log        # scroll 10 000 rows, print frame timings, exit
 ```
 
-You can also drop a file onto the window, or use **Open**.
+You can also drop a file onto the window, or use **Open**. A single dropped file takes exactly the `Ctrl+O` path (same encoding detection, indexer and error notices); dropping several files opens only the first and says "one file at a time" in the status bar; dropping a folder or a path that is missing or unreadable opens nothing and explains why in the notice line. Where the platform reports a drag hovering the window, it shows "release to open".
+
+On Windows the top bar also has an "associate .log files (this user)" switch: it writes only `HKCU\Software\Classes` (a `LogSight.log` ProgID plus a `.log\OpenWithProgids` entry), never `HKLM`, and never changes your existing default handler; clicking it again removes those entries and reports whether the registry is back to its previous state.
 
 Two positional paths open the **diff view** (`logsight a.log b.log`). The comparison runs on a
 worker thread (the bar shows `comparing files…`, then `+N / -M / =K`) and the window switches to
@@ -116,7 +127,7 @@ becomes `[!!key!!]`, so anything that still reads like English is missing from t
 
 | Area | Contents |
 |------|----------|
-| top bar | Open · file name + size · search box · `Aa` (case) · `.*` (regex) · only matches · follow · reload rules · sidebar toggle · **language** · **encoding** |
+| top bar | Open · file name + size · search box · `Aa` (case) · `.*` (regex) · only matches · follow · reload rules · sidebar toggle · **language** · **encoding** · **.log association** (Windows, this user) |
 | filter bar | `all` + `ERROR / WARN / INFO / DEBUG / TRACE / OTHER` chips with line counts, rule errors, notices |
 | main area | line numbers (fixed while the content scrolls sideways) + virtual scroll; level colours; timestamps grey; JSON keys/strings/numbers coloured; ERROR rows have a dark red background and a red bar on the left; horizontal scroll bar at the bottom |
 | right sidebar · map | a vertical density strip of the whole file (ERROR/WARN/INFO colours), a click or drag jumps to that line, the visible range is outlined; the level counts underneath toggle the same filter as the top bar; a narrow window (< 900 px) starts with the sidebar collapsed, and it is persisted with its tab and width |
@@ -450,6 +461,7 @@ label is replaced by `[!!key!!]`, so any remaining readable English is a hardcod
 
 ## Known limitations
 
+- **The association registers "Open with", not a default app**: after the switch writes `HKCU\Software\Classes`, `.log` still opens with your current handler; making a double-click use LogSight is a deliberate choice in Windows itself. Explorer may need a refreshed window before the new "Open with" entry appears. The hover hint depends on the platform reporting drag hover; Windows delivers `WM_DROPFILES` at drop time, so that hint never shows there.
 - **The diff view is side-by-side only** (no unified mode), does not scroll sideways (long lines
   are clipped at the pane edge), and has no search, level filter or detail panel. It compares a
   snapshot: follow-tail, `--goto` and `--sidebar` do not apply to it, and the only way back to the
