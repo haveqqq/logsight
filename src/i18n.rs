@@ -234,7 +234,10 @@ mod tests {
         );
         // unknown names survive, so a typo is visible instead of empty
         assert_eq!(substitute("{a}-{b}", &[("a", "1")]), "1-{b}");
-        assert_eq!(substitute("no placeholders", &[("a", "1")]), "no placeholders");
+        assert_eq!(
+            substitute("no placeholders", &[("a", "1")]),
+            "no placeholders"
+        );
         assert_eq!(substitute("中文 {n} 行", &[("n", "3")]), "中文 3 行");
     }
 
@@ -242,7 +245,10 @@ mod tests {
     fn locale_matching_prefers_exact_then_primary() {
         let available = vec!["en".to_string(), "zh-CN".to_string()];
         assert_eq!(match_locale("zh-CN", &available).as_deref(), Some("zh-CN"));
-        assert_eq!(match_locale("zh-Hant-TW", &available).as_deref(), Some("zh-CN"));
+        assert_eq!(
+            match_locale("zh-Hant-TW", &available).as_deref(),
+            Some("zh-CN")
+        );
         assert_eq!(match_locale("en-US", &available).as_deref(), Some("en"));
         assert_eq!(match_locale("fr", &available), None);
         assert_eq!(match_locale("", &available), None);
@@ -291,9 +297,15 @@ mod tests {
             HashMap::from([("ui.open".to_string(), "Öffnen".to_string())]),
         );
         // translated key comes from the override file
-        assert_eq!(lookup(&overrides, "xx", "ui.open").as_deref(), Some("Öffnen"));
+        assert_eq!(
+            lookup(&overrides, "xx", "ui.open").as_deref(),
+            Some("Öffnen")
+        );
         // missing key falls back to the embedded English text, not the key
         let en = lookup(&Catalogue::new(), EN, "ui.follow").unwrap();
-        assert_eq!(lookup(&overrides, "xx", "ui.follow").as_deref(), Some(en.as_str()));
+        assert_eq!(
+            lookup(&overrides, "xx", "ui.follow").as_deref(),
+            Some(en.as_str())
+        );
     }
 }

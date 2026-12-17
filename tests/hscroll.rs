@@ -98,7 +98,11 @@ fn content_is_wider_than_the_viewport() {
         o.content
     );
     assert!(o.content.y > 600.0, "rows must overflow vertically too");
-    assert_eq!((o.x, o.y), (0.0, 0.0), "a fresh view starts at the top left");
+    assert_eq!(
+        (o.x, o.y),
+        (0.0, 0.0),
+        "a fresh view starts at the top left"
+    );
 }
 
 #[test]

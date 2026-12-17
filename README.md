@@ -34,6 +34,8 @@
 - **搜索导航与跳转行** —— 搜索有结果时 `F3` / `Shift+F3` 在命中之间循环跳转（状态栏显示第 k / N 个命中，自动滚动到命中行与命中列）；`Ctrl+G` 或点击状态栏当前行打开跳转行弹窗，`Enter` 确认、`Esc` 取消
 - **并排日志对比（diff）** —— `logsight a.log b.log` 按行比较两个文件：行哈希、裁剪公共前后缀、差异中段跑 Myers；两个虚拟滚动的面板各有行号，左侧删除红底、右侧新增绿底、修改成对显示；对比条显示 `+N / -M / =K`，`F7` / `Shift+F7` 在差异间跳转，状态栏显示第 k / K 处差异
 
+- **拖放打开与 .log 关联（Windows）** —— 把日志拖进窗口即打开（与 `Ctrl+O` 同一条路径）；一次拖入多个只打开第一个并在状态栏提示，拖入文件夹给明确提示；Windows 顶栏有「关联 .log 文件（仅当前用户）」开关，点一次写入 `HKCU\Software\Classes`，再点一次撤销（只写用户级，不改默认打开方式）
+
 ## 截图
 
 release 构建的真实运行截图（demo 日志：INFO/WARN/ERROR/DEBUG、JSONL，以及一条 6 KB 长行）：
@@ -50,6 +52,12 @@ release 构建的真实运行截图（demo 日志：INFO/WARN/ERROR/DEBUG、JSON
 | ![中文主界面](docs/screenshots/main-zh.png) | ![新日志按钮](docs/screenshots/follow-zh.png) |
 
 选中一条 JSONL、右侧栏详情页列出字段：[detail-json-zh.png](docs/screenshots/detail-json-zh.png)。
+
+拖放打开与 Windows 文件关联（仅当前用户）：拖入 `.log` 直接打开（与 `Ctrl+O` 同一条路径）；顶栏「关联 .log 文件」开关点一次写入 `HKCU\Software\Classes`，再点一次撤销（撤销后的状态见 [assoc-off-zh.png](docs/screenshots/assoc-off-zh.png)）。
+
+| 关联开关（已写入） | 拖入 .log 即打开 |
+|---|---|
+| ![关联开关](docs/screenshots/assoc-on-zh.png) | ![拖放打开](docs/screenshots/drop-open-zh.png) |
 
 ## 构建
 
@@ -77,7 +85,9 @@ logsight --bench-window big.log        # 测量真实冷启动，打印后退出
 logsight --bench-scroll big.log        # 滚动 10 000 行，打印每帧耗时后退出
 ```
 
-也可以把文件拖进窗口，或点击 **打开**。
+也可以把文件拖进窗口，或点击 **打开**。拖入单个文件与 `Ctrl+O` 完全一致（同一套编码检测、索引与错误提示）；一次拖入多个文件只打开第一个，状态栏提示「一次只打开一个文件」；拖入文件夹或不存在／不可读的路径不会打开任何东西，只在提示栏说明原因。支持悬停事件的平台上，拖拽悬停时窗口内显示「松开以打开」。
+
+Windows 顶栏另有「关联 .log 文件（仅当前用户）」开关：只写 `HKCU\Software\Classes`（`LogSight.log` ProgID + `.log\OpenWithProgids` 登记），不动 `HKLM`，也不改你已有的默认打开方式；再点一次删除这些键并提示是否已恢复原状。
 
 传入两个位置参数会打开**对比视图**（`logsight a.log b.log`）。对比在后台线程运行（顶栏先显示
 `正在对比文件…`，随后显示 `+N / -M / =K`），完成后切到并排面板。已有参数保持单文件语义：
@@ -105,7 +115,7 @@ logsight --bench-scroll big.log        # 滚动 10 000 行，打印每帧耗时�
 
 | 区域 | 内容 |
 |------|------|
-| 顶栏 | 打开 · 文件名 + 大小 · 搜索框 · `Aa`（大小写） · `.*`（正则） · 仅匹配 · 跟随 · 重载规则 · 侧栏开关 · **语言** · **编码** |
+| 顶栏 | 打开 · 文件名 + 大小 · 搜索框 · `Aa`（大小写） · `.*`（正则） · 仅匹配 · 跟随 · 重载规则 · 侧栏开关 · **语言** · **编码** · **关联 .log**（Windows，仅当前用户） |
 | 过滤条 | `全部` + `ERROR / WARN / INFO / DEBUG / TRACE / OTHER` 芯片（带行数）、规则错误、提示 |
 | 主区域 | 行号（固定不随横向滚动）+ 虚拟滚动；级别着色；时间戳灰色；JSON 键/字符串/数字着色；ERROR 行深红底、左侧红条；底部横向滚动条 |
 | 右侧栏 · 地图 | 整份文件的竖向密度条（ERROR/WARN/INFO 配色），点击或拖拽跳转，当前视口用边框标出；下方级别计数与顶栏过滤等效；窗口宽度 < 900 px 时默认收起，开关状态、页签与宽度都会记住 |
@@ -373,6 +383,7 @@ cargo test
 
 ## 已知限制
 
+- **文件关联只登记到「打开方式」，不改默认应用**：写入 `HKCU\Software\Classes` 后，`.log` 的默认处理程序仍是你原来的应用；要让双击直接进 LogSight，需要在系统里手动选一次。资源管理器有时要刷新窗口才显示新的「打开方式」项。拖拽悬停提示依赖平台上报 hover，Windows 的 `WM_DROPFILES` 在落下时直接投递，因此 Windows 上看不到该提示。
 - **对比视图只做并排**（没有统一/unified 模式），不做横向滚动（长行在面板边缘裁切），也没有搜索、级别过滤和详情面板。
   它比较的是静态快照：跟随尾部、`--goto`、`--sidebar` 都不适用于它；回到单文件视图的方式只有**单文件视图**
   （打开第一个文件）、`Ctrl+O` 或拖入文件。差异只按 `Delete`/`Insert`/`Replace` 显示，不做行内（字符级）高亮。

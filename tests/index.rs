@@ -40,7 +40,10 @@ fn plain_lines_and_offsets() {
     assert_eq!(idx.total_lines, 3);
     assert_eq!(file::line_range(&src.data, &idx, src.enc, 0), Some((0, 5)));
     assert_eq!(file::line_range(&src.data, &idx, src.enc, 1), Some((6, 10)));
-    assert_eq!(file::line_range(&src.data, &idx, src.enc, 2), Some((11, 16)));
+    assert_eq!(
+        file::line_range(&src.data, &idx, src.enc, 2),
+        Some((11, 16))
+    );
     assert_eq!(file::line_range(&src.data, &idx, src.enc, 3), None);
     drop(src);
     let _ = std::fs::remove_file(path);
@@ -82,9 +85,18 @@ fn huge_single_line_and_many_blocks() {
     }
     let (src, idx, path) = index(&bytes, "huge.log");
     assert_eq!(idx.total_lines, 501);
-    assert_eq!(file::line_range(&src.data, &idx, src.enc, 0).unwrap().1, 2 * 1024 * 1024);
-    assert_eq!(file::line_text(&src.data, &idx, src.enc, 1).unwrap(), "tail-0");
-    assert_eq!(file::line_text(&src.data, &idx, src.enc, 500).unwrap(), "tail-499");
+    assert_eq!(
+        file::line_range(&src.data, &idx, src.enc, 0).unwrap().1,
+        2 * 1024 * 1024
+    );
+    assert_eq!(
+        file::line_text(&src.data, &idx, src.enc, 1).unwrap(),
+        "tail-0"
+    );
+    assert_eq!(
+        file::line_text(&src.data, &idx, src.enc, 500).unwrap(),
+        "tail-499"
+    );
     // sparse index: one offset per 64 lines
     assert_eq!(idx.starts.len(), (501 + 63) / 64);
     drop(src);
@@ -153,7 +165,10 @@ fn block_offsets_stay_aligned_across_publish_boundaries() {
     for i in 0..n {
         s.push_str(&format!("line-{i:06}\n"));
     }
-    assert!(s.len() > 2 * 1024 * 1024, "needs to cross several publishes");
+    assert!(
+        s.len() > 2 * 1024 * 1024,
+        "needs to cross several publishes"
+    );
     let (src, idx, path) = index(s.as_bytes(), "big-blocks.log");
     assert_eq!(idx.total_lines, n);
     for i in [0usize, 63, 64, 65, 65_535, 65_536, 131_072, 199_999] {
@@ -230,8 +245,8 @@ fn per_block_level_counts_follow_the_blocks() {
     assert_eq!(idx.block_levels[1].error, 0);
     assert_eq!(idx.block_tail.info, 10);
     // ... and they add up to the totals the chips and the filter bar show.
-    let per_block: u64 = idx.block_levels.iter().map(|b| b.error as u64).sum::<u64>()
-        + idx.block_tail.error as u64;
+    let per_block: u64 =
+        idx.block_levels.iter().map(|b| b.error as u64).sum::<u64>() + idx.block_tail.error as u64;
     assert_eq!(per_block, idx.counts.get(Level::Error));
     drop(src);
     let _ = std::fs::remove_file(path);
@@ -255,7 +270,10 @@ fn block_counts_survive_a_grow_across_a_block_boundary() {
     // Grow past the first block boundary (64 lines) in one write.
     {
         use std::io::Write;
-        let mut f = std::fs::OpenOptions::new().append(true).open(&path).unwrap();
+        let mut f = std::fs::OpenOptions::new()
+            .append(true)
+            .open(&path)
+            .unwrap();
         let mut rest = String::new();
         for i in 3..200 {
             rest.push_str(if i % 2 == 0 { "ERROR x\n" } else { "INFO  x\n" });
@@ -277,8 +295,8 @@ fn block_counts_survive_a_grow_across_a_block_boundary() {
     assert_eq!(g.block_levels[0].info, 31);
     assert_eq!(g.block_tail.error + g.block_tail.info, 8, "lines 192..200");
     // Whatever landed in the blocks adds up to the totals the chips show.
-    let errors: u64 = g.block_levels.iter().map(|b| b.error as u64).sum::<u64>()
-        + g.block_tail.error as u64;
+    let errors: u64 =
+        g.block_levels.iter().map(|b| b.error as u64).sum::<u64>() + g.block_tail.error as u64;
     assert_eq!(errors, g.counts.get(Level::Error));
     assert_eq!(errors, 100);
     drop(g);

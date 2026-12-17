@@ -284,7 +284,10 @@ mod tests {
         // Scrolling back to the bottom resumes following.
         bottom(&mut f, 104);
         assert!(f.pinned());
-        assert!(f.take_resume(), "snap onto the exact bottom so egui sticks again");
+        assert!(
+            f.take_resume(),
+            "snap onto the exact bottom so egui sticks again"
+        );
         assert_eq!(f.new_lines(), 0);
     }
 

@@ -85,20 +85,11 @@ pub fn system_ui_candidates() -> Vec<(PathBuf, u32)> {
         ]
     } else {
         &[
-            (
-                "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
-                0,
-            ),
-            (
-                "/usr/share/fonts/truetype/noto/NotoSansCJK-Regular.ttc",
-                0,
-            ),
+            ("/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc", 0),
+            ("/usr/share/fonts/truetype/noto/NotoSansCJK-Regular.ttc", 0),
         ]
     };
-    paths
-        .iter()
-        .map(|(p, i)| (PathBuf::from(p), *i))
-        .collect()
+    paths.iter().map(|(p, i)| (PathBuf::from(p), *i)).collect()
 }
 
 /// First candidate whose file `read` returns bytes for. A missing file, a
@@ -142,8 +133,8 @@ mod tests {
         let ctx = ctx();
         for family in [FontFamily::Monospace, FontFamily::Proportional] {
             let id = egui::FontId::new(LOG_FONT_SIZE, family.clone());
-            let ok = ctx
-                .fonts_mut(|f| f.has_glyphs(&id, "LogSight 中文日志 ひらがな 한글 Кириллица"));
+            let ok =
+                ctx.fonts_mut(|f| f.has_glyphs(&id, "LogSight 中文日志 ひらがな 한글 Кириллица"));
             assert!(ok, "{family:?} is missing a glyph from the sample line");
         }
     }
@@ -153,8 +144,7 @@ mod tests {
         // Monospace alignment: full-width CJK must be exactly two half-width cells.
         let ctx = ctx();
         let id = egui::FontId::monospace(LOG_FONT_SIZE);
-        let (latin, cjk) = ctx
-            .fonts_mut(|f| (f.glyph_width(&id, 'a'), f.glyph_width(&id, '中')));
+        let (latin, cjk) = ctx.fonts_mut(|f| (f.glyph_width(&id, 'a'), f.glyph_width(&id, '中')));
         assert!(latin > 0.0 && cjk > 0.0);
         assert!((cjk / latin - 2.0).abs() < 0.05, "latin {latin} cjk {cjk}");
     }

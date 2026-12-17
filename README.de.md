@@ -36,6 +36,8 @@ Es übernimmt nur die Hälfte „große Datei + Log-Färbung“ von Werkzeugen w
 - **Suchnavigation und Zeilensprung** — bei Suchtreffern springen `F3` / `Shift+F3` mit Umlauf durch die Trefferzeilen (Statusleiste zeigt Treffer k / N, Ansicht scrollt zur Zeile und Trefferspalte); `Ctrl+G` oder Klick auf die Zeilennummer in der Statusleiste öffnet ein Sprungfeld (`Enter` springt, `Esc` bricht ab)
 - **Zeilenweiser Log-Vergleich (Diff)** — `logsight a.log b.log` vergleicht zwei Dateien Zeile für Zeile: Zeilen-Hashes, gemeinsamer Präfix/Suffix getrimmt, Myers nur auf der abweichenden Mitte; zwei virtualisierte Panes mit eigenen Zeilennummern, links Entfernungen rot, rechts Ergänzungen grün, Änderungen paarweise; `+N / -M / =K` in der Leiste, `F7` / `Shift+F7` springen zwischen Unterschieden, die Statusleiste zeigt `Unterschied k / K`
 
+- **Öffnen per Drag & Drop + .log-Zuordnung (Windows)** — eine ins Fenster gezogene Logdatei öffnet über denselben Weg wie `Ctrl+O`; mehrere Dateien öffnen nur die erste mit einem Hinweis in der Statusleiste, ein Ordner wird klar abgelehnt; in der Windows-Kopfzeile schreibt ein Schalter „.log-Dateien zuordnen (nur dieser Benutzer)“ einmalig `HKCU\Software\Classes` und macht der nächste Klick rückgängig (nur Benutzerbereich, die aktuelle Standard-App bleibt)
+
 ## Screenshots
 
 Echte Screenshots des Release-Builds auf einem Demo-Log (INFO/WARN/ERROR/DEBUG, JSONL und eine 6-KB-Zeile):
@@ -74,7 +76,9 @@ logsight --bench-window big.log        # echten Kaltstart messen und beenden
 logsight --bench-scroll big.log        # 10.000 Zeilen scrollen, Frame-Zeiten ausgeben
 ```
 
-Dateien lassen sich auch ins Fenster ziehen oder über **Öffnen** laden.
+Dateien lassen sich auch ins Fenster ziehen oder über **Öffnen** laden. Eine einzelne abgelegte Datei nimmt genau den `Ctrl+O`-Weg (gleiche Kodierungserkennung, gleicher Indexer, gleiche Fehlermeldungen). Mehrere Dateien öffnen nur die erste und melden in der Statusleiste „immer nur eine Datei“; ein Ordner oder ein fehlender bzw. unlesbarer Pfad öffnet nichts und erklärt in der Hinweiszeile, warum. Meldet die Plattform ein Hover über dem Fenster, zeigt es „Zum Öffnen loslassen“.
+
+Die Windows-Kopfzeile hat außerdem den Schalter „.log-Dateien zuordnen (nur dieser Benutzer)“: Er schreibt ausschließlich `HKCU\Software\Classes` (eine `LogSight.log`-ProgID plus einen `.log\OpenWithProgids`-Eintrag), nie `HKLM`, und ändert die vorhandene Standard-App nicht; ein weiterer Klick entfernt die Einträge und meldet, ob die Registrierung wieder im vorherigen Zustand ist.
 
 Zwei Positionsargumente öffnen die **Vergleichsansicht** (`logsight a.log b.log`). Der Vergleich
 läuft in einem Worker-Thread (die Leiste zeigt `Dateien werden verglichen…`, danach `+N / -M / =K`)
@@ -104,7 +108,7 @@ Nicht übersetzte Strings finden: mit `--lang en-XA` starten; alle übersetzten 
 
 | Bereich | Inhalt |
 |---------|--------|
-| Kopfzeile | Öffnen · Dateiname + Größe · Suchfeld · `Aa` · `.*` · nur Treffer · Folgen · Regeln neu laden · Seitenleiste · **Sprache** · **Kodierung** |
+| Kopfzeile | Öffnen · Dateiname + Größe · Suchfeld · `Aa` · `.*` · nur Treffer · Folgen · Regeln neu laden · Seitenleiste · **Sprache** · **Kodierung** · **.log-Zuordnung** (Windows, nur dieser Benutzer) |
 | Filterleiste | `alle` + `ERROR / WARN / INFO / DEBUG / TRACE / OTHER`-Chips mit Zeilenzahlen |
 | Hauptbereich | Zeilennummern (bleiben beim seitlichen Scrollen stehen) + virtuelles Scrollen, Level-Farben, Zeitstempel, JSON-Schlüssel/Strings/Zahlen, ERROR-Zeilen mit rotem Hintergrund, horizontaler Scrollbalken unten |
 | Seitenleiste · Karte | senkrechter Dichtestreifen der ganzen Datei (ERROR/WARN/INFO-Farben), Klick oder Ziehen springt zur Zeile, der sichtbare Bereich ist umrahmt; die Stufenzahlen darunter schalten denselben Filter wie die Kopfzeile; unter 900 px Fensterbreite startet die Seitenleiste eingeklappt, Zustand, Tab und Breite werden gemerkt |
@@ -316,6 +320,7 @@ und Schrift-Glyphen.
 
 ## Bekannte Einschränkungen
 
+- **Die Zuordnung registriert nur „Öffnen mit“, keine Standard-App**: Nach dem Schreiben von `HKCU\Software\Classes` öffnet `.log` weiter mit deinem bisherigen Handler; damit ein Doppelklick LogSight startet, musst du es in Windows selbst einmal auswählen. Der Explorer braucht manchmal ein aktualisiertes Fenster, bevor der neue Eintrag unter „Öffnen mit“ erscheint. Der Hover-Hinweis erscheint nur, wenn die Plattform Drag-Hover meldet; Windows liefert `WM_DROPFILES` erst beim Ablegen, dort ist er daher nie zu sehen.
 - **Die Vergleichsansicht gibt es nur nebeneinander** (kein Unified-Modus), sie scrollt nicht
   horizontal (lange Zeilen werden am Pane-Rand abgeschnitten) und hat weder Suche noch
   Level-Filter noch Detail-Panel. Verglichen wird ein Schnappschuss: Tail-Folgen, `--goto` und

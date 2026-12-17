@@ -35,7 +35,11 @@ impl DetailState {
     /// Open `line`, or close the panel when it is already the selected one
     /// (clicking the same row twice is a toggle).
     pub fn toggle(&mut self, line: usize) {
-        self.line = if self.line == Some(line) { None } else { Some(line) };
+        self.line = if self.line == Some(line) {
+            None
+        } else {
+            Some(line)
+        };
     }
 
     pub fn open(&mut self, line: usize) {
@@ -141,7 +145,10 @@ mod tests {
     use crate::render::{truncate_for_display, MAX_LINE_BYTES};
 
     /// Index `bytes` through the real mmap path and hand back the mapping.
-    fn indexed(name: &str, bytes: &[u8]) -> (std::sync::Arc<file::Mapped>, LineIndex, std::path::PathBuf) {
+    fn indexed(
+        name: &str,
+        bytes: &[u8],
+    ) -> (std::sync::Arc<file::Mapped>, LineIndex, std::path::PathBuf) {
         let dir = std::env::temp_dir().join("logsight-tests");
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join(name);
@@ -192,14 +199,20 @@ mod tests {
         let text = full_text(&data, &idx, Encoding::Utf8, 0).unwrap();
         assert_eq!(text.len(), line.len());
         assert!(text.len() > MAX_LINE_BYTES);
-        assert!(text.ends_with(" TAIL-MARKER"), "the tail of the line must survive");
+        assert!(
+            text.ends_with(" TAIL-MARKER"),
+            "the tail of the line must survive"
+        );
         // The row itself is clipped; only the panel gets the whole line.
         let (shown, omitted) = truncate_for_display(&text);
         assert_eq!(shown.len(), MAX_LINE_BYTES);
         assert!(omitted.unwrap() > 0);
 
         // And the line after it is untouched.
-        assert_eq!(full_text(&data, &idx, Encoding::Utf8, 1).as_deref(), Some("after"));
+        assert_eq!(
+            full_text(&data, &idx, Encoding::Utf8, 1).as_deref(),
+            Some("after")
+        );
         // Out-of-range lines have no detail.
         assert_eq!(full_text(&data, &idx, Encoding::Utf8, 2), None);
         let _ = std::fs::remove_file(path);
@@ -300,7 +313,11 @@ mod tests {
         let blob = &rows[0];
         assert_eq!(blob.key, "blob");
         assert!(blob.truncated);
-        assert_eq!(blob.display.chars().count(), MAX_FIELD_CHARS + 1, "cut plus …");
+        assert_eq!(
+            blob.display.chars().count(),
+            MAX_FIELD_CHARS + 1,
+            "cut plus …"
+        );
         assert!(blob.display.ends_with('…'));
         assert_eq!(blob.full, payload, "copy keeps every byte");
         // A value that only just fits is not marked as truncated.

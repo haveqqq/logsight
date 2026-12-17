@@ -13,8 +13,11 @@ use std::time::{Duration, Instant};
 use clap::Parser;
 use eframe::egui;
 
+#[cfg(windows)]
+use logsight::assoc;
 use logsight::detail::{self, DetailState};
 use logsight::diff::{self, DiffDoc, RowKind};
+use logsight::drop;
 use logsight::file::{self, Encoding, Indexer, LineIndex, Refresh, Source};
 use logsight::follow::FollowState;
 use logsight::highlight::RuleSet;
@@ -261,14 +264,20 @@ fn run_bench(path: &PathBuf) -> Result<(), String> {
     println!("  encoding        {}", src.enc.name());
     println!("  lines           {lines}");
     println!("  open (mmap)     {open_ms:.1} ms");
-    println!("  index complete  {index_ms:.1} ms  ({blocks} block offsets, {:.2} MB)", blocks as f64 * 8.0 / (1024.0 * 1024.0));
+    println!(
+        "  index complete  {index_ms:.1} ms  ({blocks} block offsets, {:.2} MB)",
+        blocks as f64 * 8.0 / (1024.0 * 1024.0)
+    );
     println!(
         "  density map     {} blocks x 3 B = {:.2} MB (map buckets are derived from this)",
         idx.block_levels.len(),
         idx.block_levels.len() as f64 * 3.0 / (1024.0 * 1024.0)
     );
     println!("  first screen    {first_ms:.1} ms  ({first_rows} rows decoded+highlighted+laid out, headless)");
-    println!("  index check     {blocks_checked} blocks x {} lines verified, {blocks_bad} mismatches", file::LINES_PER_BLOCK);
+    println!(
+        "  index check     {blocks_checked} blocks x {} lines verified, {blocks_bad} mismatches",
+        file::LINES_PER_BLOCK
+    );
     println!(
         "  literal search  {lit_ms:.1} ms  \"ERROR\" -> {} hits",
         lit_hits.map(|v| v.len()).unwrap_or(0)
@@ -277,9 +286,19 @@ fn run_bench(path: &PathBuf) -> Result<(), String> {
         "  regex search    {re_ms:.1} ms  \"\\b(ERROR|WARN)\\b\" -> {} hits",
         re_hits.map(|v| v.len()).unwrap_or(0)
     );
-    let ws = |v: Option<f64>| v.map(|m| format!("{m:.1} MB")).unwrap_or_else(|| "n/a".into());
-    println!("  working set     {} after index, {} peak (includes mmap'd file pages)", ws(ws_after_index), ws(peak));
-    println!("  private commit  {} peak (the app's own allocations)", ws(private_peak));
+    let ws = |v: Option<f64>| {
+        v.map(|m| format!("{m:.1} MB"))
+            .unwrap_or_else(|| "n/a".into())
+    };
+    println!(
+        "  working set     {} after index, {} peak (includes mmap'd file pages)",
+        ws(ws_after_index),
+        ws(peak)
+    );
+    println!(
+        "  private commit  {} peak (the app's own allocations)",
+        ws(private_peak)
+    );
     Ok(())
 }
 
@@ -792,6 +811,12 @@ struct App {
     rss_at: Instant,
     notice: Option<String>,
     notice_err: bool,
+    /// Drop feedback shown in the status bar ("one file at a time").
+    drop_notice: Option<String>,
+    /// Windows file association: `None` until the registry is read, then the
+    /// state the switch shows. Never persisted — the registry is the truth.
+    #[cfg_attr(not(windows), allow(dead_code))]
+    assoc_on: Option<bool>,
 }
 
 impl App {
@@ -806,7 +831,10 @@ impl App {
         let font = egui::FontId::monospace(fonts::LOG_FONT_SIZE);
         // Derived from the face's metrics, so it follows the font size.
         let row_height = cc.egui_ctx.fonts_mut(|f| f.row_height(&font)).round() + 3.0;
-        let char_w = cc.egui_ctx.fonts_mut(|f| f.glyph_width(&font, '0')).max(1.0);
+        let char_w = cc
+            .egui_ctx
+            .fonts_mut(|f| f.glyph_width(&font, '0'))
+            .max(1.0);
         // The window size is not known yet; `INFINITY` means "wide", so the
         // sidebar opens unless it was explicitly closed, and the first frame
         // re-decides with the real width (a narrow window starts collapsed).
@@ -880,6 +908,8 @@ impl App {
             rss_at: Instant::now(),
             notice: None,
             notice_err: false,
+            drop_notice: None,
+            assoc_on: None,
         }
     }
 
@@ -898,7 +928,9 @@ impl App {
     /// exactly the interactive path: scroll offset -> new visible range ->
     /// decode + highlight + layout of the newly revealed rows.
     fn step_scroll_bench(&mut self, ctx: &egui::Context) {
-        let Some(b) = &mut self.scroll_bench else { return };
+        let Some(b) = &mut self.scroll_bench else {
+            return;
+        };
         b.frame += 1;
         if b.frame > b.warmup {
             b.dts.push(ctx.input(|i| i.unstable_dt));
@@ -980,6 +1012,7 @@ impl App {
 
     fn open(&mut self, path: PathBuf) {
         self.diff = None;
+        self.drop_notice = None;
         self.reset_single();
         self.src = None;
 
@@ -1027,6 +1060,7 @@ impl App {
     /// Replaces the single-file view (its indexer is dropped first).
     fn open_diff(&mut self, a_path: PathBuf, b_path: PathBuf) {
         self.diff = None;
+        self.drop_notice = None;
         self.reset_single();
         self.src = None;
         self.follow = false;
@@ -1385,7 +1419,11 @@ impl App {
     }
 
     fn query(&self) -> Query {
-        Query::new(self.ui.search.clone(), self.ui.regex, self.ui.case_sensitive)
+        Query::new(
+            self.ui.search.clone(),
+            self.ui.regex,
+            self.ui.case_sensitive,
+        )
     }
 
     fn level_filtered(&self) -> bool {
@@ -1558,13 +1596,16 @@ impl App {
                     }
                     None => {
                         ui.label(
-                            egui::RichText::new(i18n::tr("ui.no_file"))
-                                .color(palette::GUTTER),
+                            egui::RichText::new(i18n::tr("ui.no_file")).color(palette::GUTTER),
                         );
                     }
                 }
                 ui.separator();
-                let prev = (self.ui.search.clone(), self.ui.case_sensitive, self.ui.regex);
+                let prev = (
+                    self.ui.search.clone(),
+                    self.ui.case_sensitive,
+                    self.ui.regex,
+                );
                 let resp = ui.add_sized(
                     [280.0, 22.0],
                     egui::TextEdit::singleline(&mut self.ui.search)
@@ -1613,7 +1654,11 @@ impl App {
                 {
                     self.toggle_sidebar();
                 }
-                let now = (self.ui.search.clone(), self.ui.case_sensitive, self.ui.regex);
+                let now = (
+                    self.ui.search.clone(),
+                    self.ui.case_sensitive,
+                    self.ui.regex,
+                );
                 if now != prev {
                     self.dirty = true;
                 }
@@ -1645,8 +1690,57 @@ impl App {
                 if enc != self.enc_choice {
                     self.set_encoding(enc);
                 }
+                #[cfg(windows)]
+                {
+                    ui.separator();
+                    self.assoc_toggle(ui);
+                }
             });
         });
+    }
+
+    /// Windows only: one click writes (or removes) the current-user `.log`
+    /// association. The label follows the registry rather than a saved
+    /// setting, so a manually removed ProgID shows up as "off" too.
+    #[cfg(windows)]
+    fn assoc_toggle(&mut self, ui: &mut egui::Ui) {
+        let installed = *self.assoc_on.get_or_insert_with(assoc::installed);
+        let resp = ui
+            .selectable_label(installed, i18n::tr("ui.assoc"))
+            .on_hover_text(i18n::tr("ui.assoc_tip"));
+        if !resp.clicked() {
+            return;
+        }
+        let outcome = if installed {
+            assoc::uninstall().map(|left| {
+                if left.is_empty() {
+                    (i18n::tr("notice.assoc_off"), false)
+                } else {
+                    (
+                        i18n::tr_args("notice.assoc_left", &[("detail", &left.join(", "))]),
+                        true,
+                    )
+                }
+            })
+        } else {
+            match std::env::current_exe() {
+                Ok(exe) => assoc::install(&exe).map(|()| (i18n::tr("notice.assoc_on"), false)),
+                Err(e) => Err(format!("cannot locate this exe: {e}")),
+            }
+        };
+        match outcome {
+            Ok((message, err)) => {
+                self.notice = Some(message);
+                self.notice_err = err;
+            }
+            Err(e) => {
+                self.notice = Some(i18n::tr_args("notice.assoc_failed", &[("error", &e)]));
+                self.notice_err = true;
+            }
+        }
+        // Re-read instead of assuming: a partly applied change must not leave
+        // the switch claiming a state the registry does not have.
+        self.assoc_on = Some(assoc::installed());
     }
 
     fn filter_bar(&mut self, ui: &mut egui::Ui) {
@@ -1665,16 +1759,14 @@ impl App {
                 for l in levels::ALL {
                     let i = l.idx();
                     let n = self.counts.get(l);
-                    let text = egui::RichText::new(format!("{} {n}", l.label()))
-                        .color(if self.level_filter[i] {
+                    let text = egui::RichText::new(format!("{} {n}", l.label())).color(
+                        if self.level_filter[i] {
                             palette::level(l)
                         } else {
                             palette::GUTTER
-                        });
-                    if ui
-                        .selectable_label(self.level_filter[i], text)
-                        .clicked()
-                    {
+                        },
+                    );
+                    if ui.selectable_label(self.level_filter[i], text).clicked() {
                         self.level_filter[i] = !self.level_filter[i];
                         self.dirty = true;
                     }
@@ -1702,6 +1794,26 @@ impl App {
                     );
                 }
             });
+        });
+    }
+
+    /// Right end of a status bar: a live drop hint, otherwise the shortcut
+    /// cheat sheet. The hint replaces the cheat sheet rather than pushing the
+    /// status items off the bar.
+    fn status_hint(&self, ui: &mut egui::Ui, default_key: &str) {
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            match &self.drop_notice {
+                Some(text) => ui.label(
+                    egui::RichText::new(text)
+                        .color(egui::Color32::from_rgb(0xff, 0xd1, 0x66))
+                        .small(),
+                ),
+                None => ui.label(
+                    egui::RichText::new(i18n::tr(default_key))
+                        .color(palette::GUTTER)
+                        .small(),
+                ),
+            };
         });
     }
 
@@ -1791,10 +1903,7 @@ impl App {
                     .rss_mb
                     .map(|m| format!("{m:.0} MB"))
                     .unwrap_or_else(|| na.clone());
-                let private = self
-                    .private_mb
-                    .map(|m| format!("{m:.0} MB"))
-                    .unwrap_or(na);
+                let private = self.private_mb.map(|m| format!("{m:.0} MB")).unwrap_or(na);
                 ui.label(
                     egui::RichText::new(i18n::tr_args(
                         "status.mem",
@@ -1803,13 +1912,7 @@ impl App {
                     .color(palette::GUTTER),
                 )
                 .on_hover_text(i18n::tr("status.mem_tip"));
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    ui.label(
-                        egui::RichText::new(i18n::tr("status.shortcuts"))
-                            .color(palette::GUTTER)
-                            .small(),
-                    );
-                });
+                self.status_hint(ui, "status.shortcuts");
             });
         });
     }
@@ -1962,13 +2065,7 @@ impl App {
                             .color(palette::GUTTER),
                     );
                 }
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    ui.label(
-                        egui::RichText::new(i18n::tr("diff.shortcuts"))
-                            .color(palette::GUTTER)
-                            .small(),
-                    );
-                });
+                self.status_hint(ui, "diff.shortcuts");
             });
         });
     }
@@ -2065,17 +2162,12 @@ impl App {
 
     fn body(&mut self, ui: &mut egui::Ui) {
         let subset = self.subset();
-        let rows = subset
-            .as_ref()
-            .map(|s| s.len())
-            .unwrap_or(self.total_lines);
+        let rows = subset.as_ref().map(|s| s.len()).unwrap_or(self.total_lines);
         let row_h = self.row_height;
         let stick = self.follow && self.follow_state.pinned();
         // A click on the "N new lines" button (or follow being turned on) asks
         // for exactly one jump to the very bottom.
-        let jump = self.follow
-            && self.scroll_offset.is_none()
-            && self.follow_state.take_resume();
+        let jump = self.follow && self.scroll_offset.is_none() && self.follow_state.take_resume();
         egui::CentralPanel::default()
             .frame(egui::Frame {
                 fill: palette::BG,
@@ -2149,49 +2241,49 @@ impl App {
                     area = area.horizontal_scroll_offset(x);
                 }
                 let out = area.show_rows(ui, row_h, rows, |ui, range| {
-                        // Content wider than the viewport is what makes egui
-                        // show the horizontal scroll bar and clamp the offset.
-                        ui.set_min_width(content_w);
-                        let first = range.start;
-                        let end = range.end;
-                        for row in range {
-                            let line = match &subset {
-                                Some(s) => match s.get(row) {
-                                    Some(l) => *l,
-                                    None => continue,
-                                },
-                                None => row,
-                            };
-                            self.paint_row(ui, line, gutter_left, gutter_w);
-                        }
-                        let top_line = subset
-                            .as_ref()
-                            .and_then(|s| s.get(first).copied())
-                            .unwrap_or(first);
-                        if self.follow {
-                            // follow-tail leaves `current_line` alone
-                        } else if let Some(anchor) = self.anchor_line {
-                            // A jumped-to line stays current while it is visible
-                            // (even when the scroll clamps it off the top edge).
-                            let visible = match &subset {
-                                Some(s) => s
-                                    .binary_search(&anchor)
-                                    .is_ok_and(|row| row >= first && row < end),
-                                None => anchor >= first && anchor < end,
-                            };
-                            if visible {
-                                self.current_line = anchor;
-                            } else {
-                                self.anchor_line = None;
-                                self.current_line = top_line;
-                            }
-                        } else if self.current_line != top_line {
-                            // status bar tracks the topmost visible row
+                    // Content wider than the viewport is what makes egui
+                    // show the horizontal scroll bar and clamp the offset.
+                    ui.set_min_width(content_w);
+                    let first = range.start;
+                    let end = range.end;
+                    for row in range {
+                        let line = match &subset {
+                            Some(s) => match s.get(row) {
+                                Some(l) => *l,
+                                None => continue,
+                            },
+                            None => row,
+                        };
+                        self.paint_row(ui, line, gutter_left, gutter_w);
+                    }
+                    let top_line = subset
+                        .as_ref()
+                        .and_then(|s| s.get(first).copied())
+                        .unwrap_or(first);
+                    if self.follow {
+                        // follow-tail leaves `current_line` alone
+                    } else if let Some(anchor) = self.anchor_line {
+                        // A jumped-to line stays current while it is visible
+                        // (even when the scroll clamps it off the top edge).
+                        let visible = match &subset {
+                            Some(s) => s
+                                .binary_search(&anchor)
+                                .is_ok_and(|row| row >= first && row < end),
+                            None => anchor >= first && anchor < end,
+                        };
+                        if visible {
+                            self.current_line = anchor;
+                        } else {
+                            self.anchor_line = None;
                             self.current_line = top_line;
                         }
-                        // The map marks this row whether following or not.
-                        self.view_top_line = top_line;
-                    });
+                    } else if self.current_line != top_line {
+                        // status bar tracks the topmost visible row
+                        self.current_line = top_line;
+                    }
+                    // The map marks this row whether following or not.
+                    self.view_top_line = top_line;
+                });
                 self.view_rows = (out.inner_rect.height() / row_h).ceil() as usize;
                 // Remember the geometry; the offset is whatever egui ended up
                 // with after wheel, scrollbar drag and the exact clamp.
@@ -2204,7 +2296,8 @@ impl App {
                 );
                 if self.follow {
                     let max_offset = (out.content_size.y - out.inner_rect.height()).max(0.0);
-                    self.follow_state.on_scroll(out.state.clamped_offset().y, max_offset, row_h);
+                    self.follow_state
+                        .on_scroll(out.state.clamped_offset().y, max_offset, row_h);
                     if self.follow_state.button_visible() {
                         self.new_lines_button(ui);
                     }
@@ -2253,11 +2346,7 @@ impl App {
             target = Some(self.hscroll_max());
         }
         if let Some(x) = target {
-            self.h_target = Some(render::clamp_h_offset(
-                x,
-                self.content_w,
-                self.viewport_w,
-            ));
+            self.h_target = Some(render::clamp_h_offset(x, self.content_w, self.viewport_w));
         }
     }
 
@@ -2366,11 +2455,8 @@ impl App {
         // `rect.left()` already carries the scroll offset (egui shifts the
         // content ui), so this is the plain `x - h_offset` placement.
         let content_left = rect.left() + gutter_w;
-        ui.painter().galley(
-            egui::pos2(content_left, rect.top()),
-            galley,
-            palette::TEXT,
-        );
+        ui.painter()
+            .galley(egui::pos2(content_left, rect.top()), galley, palette::TEXT);
 
         // Fixed gutter, painted last so content sliding underneath is hidden.
         let gutter = egui::Rect::from_min_max(
@@ -2838,10 +2924,7 @@ impl App {
                 .max(y0 + 3.0)
                 .min(rect.bottom() - 1.0);
             painter.rect_stroke(
-                egui::Rect::from_min_max(
-                    egui::pos2(rect.left(), y0),
-                    egui::pos2(rect.right(), y1),
-                ),
+                egui::Rect::from_min_max(egui::pos2(rect.left(), y0), egui::pos2(rect.right(), y1)),
                 0.0,
                 egui::Stroke::new(1.0, palette::TEXT),
                 egui::StrokeKind::Inside,
@@ -2958,17 +3041,69 @@ impl App {
         }
     }
 
-    fn handle_input(&mut self, ctx: &egui::Context) {
-        let dropped: Vec<PathBuf> = ctx.input(|i| {
+    /// Dropped files go through the same [`App::open`] call as Ctrl+O, so the
+    /// encoding detection, indexer and error notice are identical. Everything
+    /// that is not a single file becomes one readable notice instead of a
+    /// failed mmap: a folder, a missing path, or several files at once.
+    fn handle_drop(&mut self, ctx: &egui::Context) {
+        let items: Vec<drop::Dropped> = ctx.input(|i| {
             i.raw
                 .dropped_files
                 .iter()
-                .map(|f| f.path().to_path_buf())
+                .map(|f| drop::Dropped::of(f.path()))
                 .collect()
         });
-        if let Some(p) = dropped.into_iter().next() {
-            self.open(p);
+        match drop::plan(&items) {
+            drop::Plan::Nothing => {}
+            drop::Plan::Open { path, more: 0 } => {
+                self.drop_notice = None;
+                self.open(path);
+            }
+            drop::Plan::Open { path, more } => {
+                let total = more + 1;
+                self.open(path);
+                self.drop_notice = Some(i18n::tr_args(
+                    "status.drop_one",
+                    &[("count", &total.to_string())],
+                ));
+            }
+            drop::Plan::NotFile { path, kind } => {
+                self.drop_notice = None;
+                let key = match kind {
+                    drop::Kind::Directory => "notice.drop_folder",
+                    drop::Kind::File | drop::Kind::Other => "notice.drop_missing",
+                };
+                self.notice = Some(i18n::tr_args(key, &[("path", &path.display().to_string())]));
+                self.notice_err = true;
+            }
         }
+    }
+
+    /// Visible feedback while a drag hovers the window. Platforms that report
+    /// hover (X11/Wayland, macOS) get "release to open" before the drop; on
+    /// Windows the WM_DROPFILES drop arrives at once, so this simply never
+    /// shows there.
+    fn drop_hover(&self, ctx: &egui::Context) {
+        if ctx.input(|i| i.raw.hovered_files.is_empty()) {
+            return;
+        }
+        let rect = ctx.viewport_rect();
+        let painter = ctx.layer_painter(egui::LayerId::new(
+            egui::Order::Foreground,
+            egui::Id::unique("drop_hover"),
+        ));
+        painter.rect_filled(rect, 0.0, egui::Color32::from_black_alpha(170));
+        painter.text(
+            rect.center(),
+            egui::Align2::CENTER_CENTER,
+            i18n::tr("body.release_to_open"),
+            egui::FontId::proportional(24.0),
+            palette::TEXT,
+        );
+    }
+
+    fn handle_input(&mut self, ctx: &egui::Context) {
+        self.handle_drop(ctx);
         let open = ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::O));
         if open {
             if let Some(p) = rfd::FileDialog::new()
@@ -3011,7 +3146,8 @@ impl App {
         if reload {
             self.reload_rules();
         }
-        let sidebar = ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::CloseBracket));
+        let sidebar =
+            ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::CloseBracket));
         if sidebar {
             self.toggle_sidebar();
         }
@@ -3249,10 +3385,8 @@ impl eframe::App for App {
             self.first_frame_ms = Some(ms);
             // Now the window width is known: a narrow window starts collapsed
             // unless the user saved an explicit preference.
-            self.sidebar.open = sidebar::open_by_default(
-                ctx.viewport_rect().width(),
-                self.sidebar_saved_open,
-            );
+            self.sidebar.open =
+                sidebar::open_by_default(ctx.viewport_rect().width(), self.sidebar_saved_open);
             if self.bench_window {
                 println!("FIRST_FRAME_MS={ms:.1}");
                 use std::io::Write;
@@ -3299,5 +3433,6 @@ impl eframe::App for App {
             self.body(ui);
         }
         self.goto_window(&ctx);
+        self.drop_hover(&ctx);
     }
 }

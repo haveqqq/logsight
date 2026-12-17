@@ -115,7 +115,10 @@ fn a_half_indexed_file_maps_only_what_it_has() {
     );
 
     // The viewport marker never points below the indexed range either.
-    assert_eq!(sidebar::line_fraction(idx.total_lines, idx.total_lines, covered), covered);
+    assert_eq!(
+        sidebar::line_fraction(idx.total_lines, idx.total_lines, covered),
+        covered
+    );
 
     drop(src);
     let _ = std::fs::remove_file(path);
